@@ -5,15 +5,15 @@ import type { z } from 'zod'
 type Interval = { startAt: string; endAt: string }
 interface Assignment { edge: Relationship; person: PlanNode; target: PlanNode; interval: Interval | null }
 const assignmentTypes = new Set(['MANAGES', 'ASSIGNED_TO', 'PERFORMS', 'SERVES'])
-function period(node: PlanNode, edge?: Relationship): Interval | null {
+export function period(node: PlanNode, edge?: Relationship): Interval | null {
   if (edge && (edge.startAt || edge.endAt || edge.dueAt)) return edge.startAt && edge.endAt && edge.endAt > edge.startAt ? { startAt: edge.startAt, endAt: edge.endAt } : null
   const startAt = node.startAt
   const endAt = node.endAt
   return startAt && endAt && endAt > startAt ? { startAt, endAt } : null
 }
-function overlaps(a: Interval, b: Interval): boolean { return a.startAt < b.endAt && b.startAt < a.endAt }
+export function overlaps(a: Interval, b: Interval): boolean { return a.startAt < b.endAt && b.startAt < a.endAt }
 function contains(a: Interval, b: Interval): boolean { return a.startAt <= b.startAt && a.endAt >= b.endAt }
-function availability(node: PlanNode, slot: Interval | null): 'available' | 'unavailable' | 'unknown' {
+export function availability(node: PlanNode, slot: Interval | null): 'available' | 'unavailable' | 'unknown' {
   if (!slot) return 'unknown'
   const slots = [...(node.availabilitySlots ?? [])].sort((a, b) => a.startAt.localeCompare(b.startAt))
   if (slots.some((item) => item.status === 'unavailable' && overlaps(item, slot))) return 'unavailable'
@@ -48,7 +48,7 @@ export function analyzeEvent(nodes: PlanNode[], edges: Relationship[], complete:
     impacts.set(id, existing)
   }
   for (const edge of edges) {
-    if (unavailable.has(edge.source) && ['MANAGES', 'ASSIGNED_TO', 'PERFORMS', 'SERVES', 'PROVIDES', 'SUPERVISES', 'REPORTS_TO', 'MADE'].includes(edge.type)) addImpact(edge.target, edge, edge.type === 'SUPERVISES' ? 'Supervisor assumed unavailable; volunteer assignments remain recorded' : 'Recorded responsibility belongs to the assumed unavailable entity')
+    if (unavailable.has(edge.source) && ['MANAGES', 'ASSIGNED_TO', 'PERFORMS', 'SERVES', 'PROVIDES', 'SUPERVISES', 'REPORTS_TO', 'COORDINATES_WITH', 'MADE'].includes(edge.type)) addImpact(edge.target, edge, edge.type === 'SUPERVISES' ? 'Supervisor assumed unavailable; volunteer assignments remain recorded' : 'Recorded responsibility belongs to the assumed unavailable entity')
     if (unavailable.has(edge.target) && ['POINT_OF_CONTACT', 'REPORTS_TO'].includes(edge.type)) addImpact(edge.source, edge, 'Recorded contact or reporting continuity may be affected; assignments remain recorded')
   }
   for (let iteration = 0; iteration < nodes.length; iteration++) {
@@ -91,7 +91,7 @@ export function analyzeEvent(nodes: PlanNode[], edges: Relationship[], complete:
     if (unique.length > 3) candidateSlotsLimited = true
     return unique.slice(0, 3).map((slot) => ({
       target: ref(target), slot,
-      people: nodes.filter((node) => node.kind === 'Person' && !unavailable.has(node.id) && !isDone(node)).map((node) => {
+      people: nodes.filter((node) => node.kind === 'Person' && !unavailable.has(node.id) && !isDone(node) && (!assignments.some((assignment) => assignment.target.id === id && unavailable.has(assignment.person.id) && assignment.person.personType === 'manager') || node.personType === 'manager')).map((node) => {
         const recorded = assignments.filter((item) => item.person.id === node.id)
         const busy = recorded.filter((item) => item.target.id !== id && slot && item.interval && overlaps(slot, item.interval))
         const unknownOtherAssignment = recorded.some((item) => item.target.id !== id && !item.interval)
@@ -108,7 +108,7 @@ export function analyzeEvent(nodes: PlanNode[], edges: Relationship[], complete:
   return {
     complete: true as const, hypothetical: request.mode === 'hypothetical', assumedUnavailable: [...unavailable].map((id) => ref(byId.get(id)!)),
     subjects: [...new Set([...unavailable, ...focusIds])].map((id) => byId.get(id)),
-    directResponsibilities: edges.filter((edge) => unavailable.has(edge.source) && ['MANAGES', 'ASSIGNED_TO', 'PERFORMS', 'SERVES', 'PROVIDES', 'SUPERVISES', 'MADE'].includes(edge.type)).map((edge) => ({ type: edge.type, source: ref(byId.get(edge.source)!), target: ref(byId.get(edge.target)!), label: edge.label, responsibility: edge.responsibility, interval: period(byId.get(edge.target)!, edge) })),
+    directResponsibilities: edges.filter((edge) => unavailable.has(edge.source) && ['MANAGES', 'ASSIGNED_TO', 'PERFORMS', 'SERVES', 'PROVIDES', 'SUPERVISES', 'COORDINATES_WITH', 'MADE'].includes(edge.type)).map((edge) => ({ relationshipId: edge.id, type: edge.type, source: ref(byId.get(edge.source)!), target: ref(byId.get(edge.target)!), label: edge.label, responsibility: edge.responsibility, interval: period(byId.get(edge.target)!, edge) })),
     reportingLines: edges.filter((edge) => edge.type === 'REPORTS_TO' && (unavailable.has(edge.source) || unavailable.has(edge.target))).map((edge) => ({ manager: ref(byId.get(edge.source)!), reportsToCoordinator: ref(byId.get(edge.target)!) })),
     affectedPersonnel: nodes.filter((node) => node.kind === 'Person' && !unavailable.has(node.id)).flatMap((node) => {
       const recorded = assignments.filter((item) => item.person.id === node.id && affected.has(item.target.id))

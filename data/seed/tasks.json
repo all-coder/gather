@@ -1,0 +1,10 @@
+[
+  {"id":"h27-task-workshop","eventId":"h27-event","kind":"Task","name":"Prepare workshop kits","description":"Verify delivered laptop images, count sensor kits and distribute the printed Design futures workbooks.","dueAt":"2027-05-18T09:30","responsibilities":"Sam verifies equipment; Alex counts materials; Nia checks device images.","status":"pending"},
+  {"id":"h27-task-stage","eventId":"h27-event","kind":"Task","name":"Stage & caption check","description":"Test stage sound, slides, recording and the live caption feed.","startAt":"2027-05-18T07:30","endAt":"2027-05-18T08:30","dueAt":"2027-05-18T08:30","status":"pending"},
+  {"id":"h27-task-menu","eventId":"h27-event","kind":"Task","name":"Approve dietary counts","description":"Approve final dietary labels and meal counts from the attendee roster.","dueAt":"2027-05-17T12:00","status":"pending"},
+  {"id":"h27-task-room","eventId":"h27-event","kind":"Task","name":"Prepare workshop spaces","description":"Receive and distribute equipment, set accessible aisles and check power.","dueAt":"2027-05-18T08:00","status":"pending"},
+  {"id":"h27-task-route","eventId":"h27-event","kind":"Task","name":"Confirm shuttle manifest","description":"Confirm driver contacts, passenger lists and accessible vehicle bookings.","dueAt":"2027-05-17T18:00","status":"pending"},
+  {"id":"h27-task-badges","eventId":"h27-event","kind":"Task","name":"Print attendee badges","description":"Check the attendee roster and prepare badge stock for check-in.","dueAt":"2027-05-17T15:00","status":"active"},
+  {"id":"h27-task-email","eventId":"h27-event","kind":"Task","name":"Send joining instructions","description":"Send the approved program, transport details and check-in instructions.","dueAt":"2027-05-17T14:00","status":"pending"},
+  {"id":"h27-task-program","eventId":"h27-event","kind":"Task","name":"Confirm speaker run sheet","description":"Approve speaker names, slide handoffs and moderation cues.","dueAt":"2027-05-17T17:00","status":"active"}
+]

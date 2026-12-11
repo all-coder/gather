@@ -3,11 +3,15 @@ import type { AssistantEvent, ChatMessage, Conversation } from '../../shared/ass
 import { streamAssistant } from './api'
 import { activeConversations, loadConversations, newConversation, persistConversations, type SavedConversations } from './history'
 
+import type { AgentInteraction } from '../../shared/agent'
+import { choiceLabel } from '../lib/assistantDates'
+
 type Store = Record<string, SavedConversations>
 interface Running { eventId: string; conversationId: string; messageId: string; controller: AbortController }
 export function useAssistant(eventId: string, selectedId: string | null) {
   const [store, setStore] = useState<Store>(() => ({ ...activeConversations }))
   const [running, setRunning] = useState<Running | null>(null)
+  const [sessionId, setSessionId] = useState<string | null>(null)
   const [status, setStatus] = useState('')
   const [storageError, setStorageError] = useState('')
   const pending = useRef<Running | null>(null)
@@ -72,33 +76,54 @@ export function useAssistant(eventId: string, selectedId: string | null) {
       return value?.conversations.some((item) => item.id === id) ? { ...previous, [eventId]: { ...value, activeId: id } } : previous
     })
   }
-  const send = async (text: string): Promise<void> => {
+  const send = async (text: string, interaction?: AgentInteraction): Promise<void> => {
     const prompt = text.trim().slice(0, 4000)
     if (!prompt || !conversation || pending.current || !eventId) return
     const assistant: ChatMessage = { id: crypto.randomUUID(), role: 'assistant', text: '', queries: [], actions: [], interrupted: true }
     const user: ChatMessage = { id: crypto.randomUUID(), role: 'user', text: prompt, contextId: selectedId, queries: [], actions: [] }
     const task: Running = { eventId, conversationId: conversation.id, messageId: assistant.id, controller: new AbortController() }
     pending.current = task; setRunning(task); setStatus('Connecting…')
-    const history = conversation.messages.filter((message) => message.text && !message.error && !message.interrupted).slice(-8).map((message) => ({ role: message.role, content: message.text.slice(0, 1600), contextId: message.contextId }))
+    const history = conversation.messages.filter((message) => message.text && !message.error && !message.interrupted).slice(-32).map((message) => ({ role: message.role, content: message.text.slice(0, 4000), contextId: message.contextId }))
     update(eventId, conversation.id, (item) => ({ ...item, title: item.messages.length ? item.title : prompt.slice(0, 80), draft: '', updatedAt: new Date().toISOString(), messages: [...item.messages, user, assistant].slice(-80) }))
     const modify = (change: (message: ChatMessage) => ChatMessage): void => update(task.eventId, task.conversationId, (item) => ({ ...item, messages: item.messages.map((message) => message.id === assistant.id ? change(message) : message) }))
     const receive = (event: AssistantEvent): void => {
       if (task.controller.signal.aborted) return
-      if (event.type === 'status' && pending.current === task) setStatus(event.message)
+      if (event.type === 'agent_session') setSessionId(event.sessionId)
+      else if (event.type === 'structured_output') modify((message) => ({ ...message, components: [...(message.components ?? []).filter((output) => output.id !== event.output.id), event.output] }))
+      else if (event.type === 'interaction_status') update(task.eventId, task.conversationId, (item) => ({ ...item, messages: item.messages.map((message) => ({ ...message, components: message.components?.map((output) => output.id === event.id ? { ...output, status: event.status, ...(event.values ? { submittedValues: event.values } : {}) } : output) })) }))
+      else if (event.type === 'graph_updated') window.dispatchEvent(new CustomEvent('gather:graph-updated', { detail: event }))
+      else if (event.type === 'status' && pending.current === task) setStatus(event.message)
       else if (event.type === 'cypher_result') modify((message) => ({ ...message, queries: [...message.queries.filter((item) => item.id !== event.id), event] }))
       else if (event.type === 'cypher_error') modify((message) => ({ ...message, queryErrors: [...(message.queryErrors ?? []), event] }))
       else if (event.type === 'text_delta') modify((message) => ({ ...message, text: message.text + event.text }))
       else if (event.type === 'suggested_actions') modify((message) => ({ ...message, actions: event.actions }))
-      else if (event.type === 'error') modify((message) => ({ ...message, error: event.message, actions: [] }))
+      else if (event.type === 'error') {
+        modify((message) => ({ ...message, error: event.message, actions: [] }))
+        if (interaction) update(task.eventId, task.conversationId, (item) => ({ ...item, messages: item.messages.map((message) => ({ ...message, components: message.components?.map((output) => output.id === interaction.id && output.status === 'pending' ? { ...output, status: 'failed' } : output) })) }))
+      }
       else if (event.type === 'done') modify((message) => ({ ...message, interrupted: event.cancelled }))
     }
-    try { await streamAssistant(eventId, { prompt, selectedId, history }, task.controller.signal, receive) }
+    try { await streamAssistant(eventId, { prompt, selectedId, history, conversationId: conversation.id, ...(interaction ? { interaction } : {}) }, task.controller.signal, receive) }
     catch (error) {
       if (!task.controller.signal.aborted) modify((message) => ({ ...message, error: error instanceof Error ? error.message : 'The assistant connection failed.', interrupted: false, actions: [] }))
+      if (interaction) update(task.eventId, task.conversationId, (item) => ({ ...item, messages: item.messages.map((message) => ({ ...message, components: message.components?.map((output) => output.id === interaction.id && output.status === 'pending' ? { ...output, status: 'stale' } : output) })) }))
     } finally {
       if (pending.current === task) { pending.current = null; setRunning(null); setStatus('') }
     }
   }
-  return { conversation, conversations: saved?.conversations.filter((item) => item.messages.length) ?? [], setDraft, createConversation, openConversation, send, stop, busy: !!running, status, storageError }
+  const interact = (interaction: AgentInteraction): void => {
+    const output = conversation?.messages.flatMap((message) => message.components ?? []).find((item) => item.id === interaction.id)
+    const labels = output?.type === 'selection' ? output.options.filter((option) => {
+      const selected = interaction.values.selected
+      return Array.isArray(selected) ? selected.includes(option.value) : selected === option.value
+    }).map(choiceLabel).join(', ') : output?.type === 'input' ? output.fields.filter((field) => interaction.values[field.key]).map((field) => `${field.label}: ${interaction.values[field.key]}`).join('; ') : 'Continue'
+    const prompt = interaction.action === 'confirm' ? 'Confirm these exact proposed changes.' : interaction.action === 'cancel' ? 'Cancel these proposed changes.' : `${output?.title ?? 'Response'}: ${labels}`
+    void send(prompt, interaction)
+  }
+  const editEmailDraft = (id: string, subject: string, body: string): void => {
+    if (!conversation) return
+    update(eventId, conversation.id, (item) => ({ ...item, messages: item.messages.map((message) => ({ ...message, components: message.components?.map((output) => output.id === id && output.type === 'email_draft' ? { ...output, subject: subject.slice(0,240), body: body.slice(0,16000) } : output) })) }))
+  }
+  return { sessionId, interact, editEmailDraft, conversation, conversations: saved?.conversations.filter((item) => item.messages.length) ?? [], setDraft, createConversation, openConversation, send, stop, busy: !!running, status, storageError }
 }
 export type AssistantState = ReturnType<typeof useAssistant>

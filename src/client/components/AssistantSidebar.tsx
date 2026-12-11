@@ -19,7 +19,7 @@ export function AssistantSidebar(): React.JSX.Element {
       <Button variant="ghost" className="icon-button" aria-label="Close assistant" onClick={closePanels}><X size={17} /></Button>
     </div></div>
     {historyOpen && <div id="assistant-history"><AssistantHistory conversations={assistant.conversations} activeId={assistant.conversation?.id} open={(id) => { assistant.openConversation(id); setHistoryOpen(false) }} /></div>}
-    <AssistantConversation key={assistant.conversation?.id ?? event?.id} messages={assistant.conversation?.messages ?? []} busy={assistant.busy} status={assistant.status} send={send} starters={[`Who is responsible for ${subject}?`, `Check overlapping assignments for ${subject}.`, `What commitments are outstanding for ${subject}?`]} />
+    <AssistantConversation key={assistant.conversation?.id ?? event?.id} messages={assistant.conversation?.messages ?? []} busy={assistant.busy} status={assistant.status} send={send} sessionId={assistant.sessionId} interact={assistant.interact} editEmailDraft={assistant.editEmailDraft} starters={[`Who is responsible for ${subject}?`, `Check overlapping assignments for ${subject}.`, `What commitments are outstanding for ${subject}?`]} />
     <div className="assistant-composer"><AssistantComposer draft={assistant.conversation?.draft ?? ''} setDraft={assistant.setDraft} send={send} stop={assistant.stop} busy={assistant.busy} disabled={!event || !assistant.conversation} />
       {assistant.storageError && <p className="form-error" role="alert">{assistant.storageError}</p>}
     </div>

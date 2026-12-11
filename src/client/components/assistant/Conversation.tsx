@@ -1,28 +1,18 @@
-import { memo, useEffect, useRef } from 'react'
-import Markdown, { type Components } from 'react-markdown'
-import remarkGfm from 'remark-gfm'
+import { useEffect, useRef } from 'react'
 import type { ChatMessage } from '../../../shared/assistant'
 import { AssistantQueryCard, AssistantQueryFailureCard } from './QueryCard'
 import { AssistantSuggestions } from './Suggestions'
+import { AssistantComponent } from './StructuredOutput'
+import type { AgentInteraction } from '../../../shared/agent'
+import { AssistantMarkdown } from './Markdown'
 
-const markdownComponents: Components = {
-  pre: ({ children }) => <pre tabIndex={0} role="region" aria-label="Code block">{children}</pre>,
-  table: ({ children }) => <div className="assistant-markdown-table" tabIndex={0} role="region" aria-label="Response table"><table>{children}</table></div>
-}
-
-const AssistantMarkdown = memo(function AssistantMarkdown({ text }: { text: string }): React.JSX.Element {
-  // Parse the accumulated source on each text change, including unfinished streamed Markdown.
-  // Keep the default safe URL handling; never enable raw HTML or remote images.
-  return <div className="assistant-markdown"><Markdown remarkPlugins={[remarkGfm]} components={markdownComponents} skipHtml disallowedElements={['img']}>{text}</Markdown></div>
-})
-
-export function AssistantConversation({ messages, busy, status, send, starters }: { messages: ChatMessage[]; busy: boolean; status: string; send: (prompt: string) => void; starters: string[] }): React.JSX.Element {
+export function AssistantConversation({ messages, busy, status, send, starters, sessionId, interact, editEmailDraft }: { messages: ChatMessage[]; busy: boolean; status: string; send: (prompt: string) => void; starters: string[]; sessionId: string | null; interact: (interaction: AgentInteraction) => void; editEmailDraft: (id: string, subject: string, body: string) => void }): React.JSX.Element {
   const scroll = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   const last = messages.at(-1)
   useEffect(() => {
     if (pinned.current) scroll.current?.scrollTo({ top: scroll.current.scrollHeight, behavior: 'instant' })
-  }, [messages.length, last?.text, last?.queries.length, last?.actions.length, status])
+  }, [messages.length, last?.text, last?.queries.length, last?.actions.length, last?.components?.length, status])
   return <div ref={scroll} className="assistant-conversation" role="log" aria-label="Conversation" aria-busy={busy} onScroll={() => {
     const element = scroll.current
     if (element) pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80
@@ -30,11 +20,15 @@ export function AssistantConversation({ messages, busy, status, send, starters }
     {!messages.length && <AssistantSuggestions actions={starters.map((prompt) => ({ label: prompt, prompt }))} disabled={busy} send={send} />}
     {messages.map((message) => <article key={message.id} className={`assistant-message assistant-message-${message.role}`} aria-label={message.role === 'user' ? 'You' : 'Assistant'}>
       {message.role === 'user' ? <p>{message.text}</p> : <>
-        {message.queries.map((query) => <AssistantQueryCard key={query.id} query={query} />)}
-        {message.queryErrors?.map((query) => <AssistantQueryFailureCard key={query.id} query={query} />)}
-        {message.text && <AssistantMarkdown text={message.text} />}
+        {message.text && (message.components?.some((output) => ['selection', 'input', 'confirmation'].includes(output.type)) && message.text.split(/\s+/).length > 100 ? <details className="assistant-response-context"><summary>Context for this decision</summary><AssistantMarkdown text={message.text} /></details> : <AssistantMarkdown text={message.text} />)}
+        {message.components?.map((output) => <AssistantComponent key={output.id} output={output} busy={busy} sessionId={sessionId} interact={interact} send={send} editEmailDraft={editEmailDraft} />)}
         {message.error && <p className="form-error" role="alert">{message.error}</p>}
         {message.interrupted && !busy && <small className="muted">Response stopped before completion.</small>}
+        {(message.queries.length > 0 || !!message.queryErrors?.length) && <details className="assistant-database-operations">
+          <summary>Database operations · {message.queries.length} {message.queries.length === 1 ? 'query' : 'queries'} · {message.queries.reduce((sum, query) => sum + query.durationMs, 0).toFixed(1)} ms{message.queryErrors?.length ? ` · ${message.queryErrors.length} failed/rejected` : ''}</summary>
+          {message.queries.map((query) => <AssistantQueryCard key={query.id} query={query} />)}
+          {message.queryErrors?.map((query) => <AssistantQueryFailureCard key={query.id} query={query} />)}
+        </details>}
         {!!message.actions.length && <AssistantSuggestions actions={message.actions} disabled={busy} send={send} />}
       </>}
     </article>)}

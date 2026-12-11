@@ -3,6 +3,8 @@ import { readConfig, readNvidiaConfig } from './config.ts'
 import { GatherDatabase } from './database.ts'
 import { createHandler } from './http.ts'
 import { log } from './diagnostics.ts'
+import { prepareStore } from './lifecycle.ts'
+import { modelContextProfile } from './assistant/model-context.ts'
 
 log('info', 'server', 'startup', { logLevel: process.env.GATHER_LOG_LEVEL ?? 'info' })
 const config = (() => {
@@ -12,9 +14,10 @@ const config = (() => {
 log('info', 'server.config', 'validated', { ...config })
 try {
   const { model, baseURL } = readNvidiaConfig()
-  log('info', 'assistant.config', 'validated', { model, baseURL, maxTokens: 16384, thinking: false, maxCalls: 3, requestsPerMinute: 35, sdkRetries: 0, queueTimeoutMs: 60_000, initialTimeoutMs: 45_000, inactivityTimeoutMs: 30_000, inferenceTimeoutMs: 120_000, turnTimeoutMs: 300_000 })
+  log('info', 'assistant.config', 'validated', { model, baseURL, contextProfile: modelContextProfile(), maxTokens: 16384, thinking: false, maxCalls: 3, requestsPerMinute: 35, sdkRetries: 0, queueTimeoutMs: 60_000, initialTimeoutMs: 90_000, streamingInitialTimeoutMs: 45_000, inactivityTimeoutMs: 30_000, inferenceTimeoutMs: 120_000, turnTimeoutMs: 300_000 })
 } catch (error) { log('error', 'assistant.config', 'invalid', { error }) }
-const database = new GatherDatabase(config.databasePath)
+const lifecycle = await prepareStore(config.databasePath)
+const database = new GatherDatabase(lifecycle.activePath)
 try {
   database.initialize()
 } catch (error) {
@@ -37,12 +40,15 @@ function shutdown(code: number): void {
   timer.unref()
   server.close(() => {
     clearTimeout(timer)
+    let databaseClosed = true
     try {
       database.close()
     } catch (error) {
+      databaseClosed = false
       log('error', 'server', 'database_shutdown_failed', { error })
       process.exitCode = 1
     }
+    void lifecycle.close(databaseClosed).catch((error) => { log('error', 'database.lifecycle', 'cleanup_failed', { error }); process.exitCode = 1 })
   })
 }
 

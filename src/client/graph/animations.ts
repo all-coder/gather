@@ -3,7 +3,7 @@ import { graphViewport, maximumZoom, minimumZoom, placeChangedNodes, planningLay
 
 export const motion = { emphasis: 120, exit: 150, settle: 420, edge: 280, camera: 300, resize: 140, interaction: 250 } as const
 export const reducedMotion = (): boolean => window.matchMedia('(prefers-reduced-motion: reduce)').matches
-interface GraphInput { key: string; rootId: string; elements: GraphElement[] }
+interface GraphInput { key: string; rootId: string; elements: GraphElement[]; revision: number }
 interface SavedView { positions: Map<string, Point>; zoom: number; center: Point }
 
 export class GraphAnimations {
@@ -39,6 +39,7 @@ export class GraphAnimations {
     this.holdViewport()
     this.layout?.stop(); this.layout = null
     cy.elements().stop(true); cy.elements().removeStyle('opacity')
+    const preserveViewport = this.input?.key === input.key && this.input.revision !== input.revision
     this.input = input
     const switching = this.activeKey !== input.key
     const saved = this.cache.get(input.key)
@@ -84,7 +85,7 @@ export class GraphAnimations {
         cy.zoom(saved.zoom)
         cy.pan({ x: this.container.clientWidth / 2 - saved.center.x * saved.zoom, y: this.container.clientHeight / 2 - saved.center.y * saved.zoom })
         if (!viewportContainsGraph(cy, this.container)) this.fit()
-      } else if (switching || changedElements || changedNodes.size) this.fit()
+      } else if (switching || !preserveViewport && (changedElements || changedNodes.size)) this.fit()
       this.remember()
     } catch {
       this.layout?.stop(); this.layout = null
@@ -126,9 +127,8 @@ export class GraphAnimations {
     this.cy.resize()
     if (next.width === this.dimensions.width && next.height === this.dimensions.height) return
     const pan = this.cy.pan()
-    this.camera(this.cy.zoom(), { x: pan.x + (next.width - this.dimensions.width) / 2, y: pan.y + (next.height - this.dimensions.height) / 2 })
+    this.cy.pan({ x: pan.x + (next.width - this.dimensions.width) / 2, y: pan.y + (next.height - this.dimensions.height) / 2 })
     this.dimensions = next
-    if (!viewportContainsGraph(this.cy, this.container)) this.fit()
   }
 
   reset(): void {

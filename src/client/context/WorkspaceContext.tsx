@@ -3,6 +3,7 @@ import { allNodes, type EventRecord, type PlanNode, type Snapshot } from '../../
 import type { Page } from '../types/navigation'
 import { getEventSnapshot, getWorkspace } from '../lib/api'
 import { useAssistant, type AssistantState } from '../assistant/useAssistant'
+import { graphUpdateSchema } from '../../shared/agent'
 
 interface Preferences { compactTables: boolean; showPlanningDate: boolean }
 export type WorkspaceMode = 'default' | 'inspection' | 'assistant'
@@ -15,6 +16,7 @@ interface Workspace {
   preferences: Preferences; savePreferences: (preferences: Preferences) => boolean
   mode: WorkspaceMode; closePanels: () => void; openInspector: () => void; openAssistant: () => void
   assistantContextId: string | null; assistant: AssistantState
+  graphRevision: number; syncError: string; focusGraph: (eventId: string, nodeId: string) => Promise<void>
 }
 const defaults: Preferences = { compactTables: false, showPlanningDate: true }
 function readPreferences(): Preferences {
@@ -40,6 +42,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
   const [assistantContextId, setAssistantContextId] = useState<string | null>(null)
   const [trail, setTrail] = useState<string[]>([])
   const [preferences, setPreferences] = useState<Preferences>(readPreferences)
+  const [graphRevision, setGraphRevision] = useState(0)
+  const [syncError, setSyncError] = useState('')
   const pending = useRef<AbortController | null>(null)
   const selectedEvent = useRef('')
   const refresh = useCallback(async (): Promise<void> => {
@@ -48,6 +52,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
     pending.current = controller
     setLoading(true)
     setError('')
+    setSyncError('')
     try {
       const workspace = await getWorkspace(controller.signal)
       const selected = workspace.data.events.find((item) => item.id === eventId) ?? workspace.data.events[0]
@@ -99,11 +104,44 @@ export function WorkspaceProvider({ children }: { children: ReactNode }): React.
     pending.current?.abort(); setSnapshot(next); setError(''); setLoading(false)
     if (created && next.eventId) { selectedEvent.current = next.eventId; setEventId(next.eventId); setPage('Event Graph'); setSelectedId(null); setMode('default'); setAssistantContextId(null); setTrail([]) }
   }, [])
+  const focusGraph = useCallback(async (targetEventId: string, nodeId: string): Promise<void> => {
+    try {
+      const next = await getEventSnapshot(targetEventId)
+      if (!allNodes(next.data).some((node) => node.eventId === targetEventId && node.id === nodeId)) throw new Error('The graph entity no longer exists. Refresh the event graph.')
+      pending.current?.abort()
+      if (targetEventId !== selectedEvent.current) setEventId(targetEventId)
+      selectedEvent.current = targetEventId
+      setSnapshot(next); setPage('Event Graph'); setSelectedId(nodeId); setAssistantContextId(nodeId)
+      setTrail(nodeId === targetEventId ? [targetEventId] : [targetEventId, nodeId]); setMode('assistant'); setLoading(false); setSyncError('')
+    } catch (failure) { console.error('Gather graph focus failed', { targetEventId, nodeId, error: failure }); setSyncError('Graph navigation failed. Reload the database to fetch the current state.') }
+  }, [])
+  useEffect(() => {
+    let active = true
+    let refreshSequence = 0
+    const receive = (incoming: Event): void => {
+      const update = graphUpdateSchema.safeParse((incoming as CustomEvent).detail)
+      if (!update.success) { console.error('Gather rejected graph update payload'); return }
+      const sequence = ++refreshSequence
+      // Fetch from RelateDB without inference. Keep the mounted graph visible.
+      const current = selectedEvent.current
+      void (current ? getEventSnapshot(current) : getWorkspace()).then((next) => {
+        if (!active || sequence !== refreshSequence || current !== selectedEvent.current) return
+        setSnapshot(next); setGraphRevision((value) => value + 1); setSyncError('')
+        setSelectedId((id) => id && allNodes(next.data).some((node) => node.id === id) ? id : null)
+        setTrail((previous) => previous.filter((id) => allNodes(next.data).some((node) => node.id === id)))
+      }).catch((failure: unknown) => {
+        console.error('Gather graph synchronization failed', { operationId: update.data.operationId, error: failure })
+        if (active) setSyncError('Changes committed, but graph synchronization failed. Reload the database to fetch the current state.')
+      })
+    }
+    window.addEventListener('gather:graph-updated', receive)
+    return () => { active = false; window.removeEventListener('gather:graph-updated', receive) }
+  }, [])
   const savePreferences = useCallback((next: Preferences): boolean => {
     setPreferences(next)
     try { localStorage.setItem('gather.preferences.v1', JSON.stringify(next)); return true } catch { return false }
   }, [])
-  return <WorkspaceContext.Provider value={{ snapshot, loading, error, refresh, event, selectEvent, page, navigate, selectedId, selectNode, openNode, acceptSnapshot, trail, expandNode, goToLevel, preferences, savePreferences, mode, closePanels, openInspector, openAssistant, assistantContextId, assistant }}>{children}</WorkspaceContext.Provider>
+  return <WorkspaceContext.Provider value={{ snapshot, loading, error, refresh, event, selectEvent, page, navigate, selectedId, selectNode, openNode, acceptSnapshot, trail, expandNode, goToLevel, preferences, savePreferences, mode, closePanels, openInspector, openAssistant, assistantContextId, assistant, graphRevision, syncError, focusGraph }}>{children}</WorkspaceContext.Provider>
 }
 export function useWorkspace(): Workspace {
   const context = useContext(WorkspaceContext)

@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { AssistantRequest } from '../../shared/assistant.ts'
-import type { EventRecord, PlanNode } from '../../shared/schema.ts'
+import type { EventRecord, PlanNode, Relationship } from '../../shared/schema.ts'
 import { AssistantError } from './types.ts'
 
 const base = fileURLToPath(new URL('../../../', import.meta.url))
@@ -20,9 +20,7 @@ export function skillContext(): Promise<string> {
 }
 
 export function inferenceText(text: string, limit = 4000): string {
-  const clean = text.replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[contact omitted]')
-    .replace(/\+?\d[\d ()-]{7,}\d/g, (value) => /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : '[contact omitted]')
-    .replace(/\b(?:nvapi-[A-Za-z0-9_-]+|sk-[A-Za-z0-9_-]+)\b/g, '[credential omitted]')
+  const clean = text.replace(/\b(?:nvapi-[A-Za-z0-9_-]+|sk-[A-Za-z0-9_-]+)\b/g, '[credential omitted]')
   return clean.length > limit ? `${clean.slice(0, limit)}… [truncated]` : clean
 }
 const identityFields = new Set(['id', 'source', 'target', 'contextId', 'eventId', 'selectedId', 'relationshipId', 'targetId'])
@@ -53,7 +51,16 @@ export function assistantResult(row: Record<string, unknown>, textLimit = 1500):
       }
     }
     if (Array.isArray(value)) return value.map((item) => decode(item, depth + 1))
-    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode(item, depth + 1)]))
+    if (value && typeof value === 'object') {
+      const native = value as { kind?: string; properties?: Record<string, unknown> }
+      if (['node', 'relationship'].includes(native.kind ?? '') && native.properties && typeof native.properties.payload === 'string') {
+        const { payload, dataset: _dataset, model: _model, availabilitySlotsJson, ...fields } = native.properties
+        const original = decode(payload, depth + 1)
+        return { ...(original && typeof original === 'object' ? original : {}), ...fields,
+          ...(typeof availabilitySlotsJson === 'string' ? { availabilitySlots: JSON.parse(availabilitySlotsJson) } : {}) }
+      }
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode(item, depth + 1)]))
+    }
     return value
   }
   const decoded = decode(row)
@@ -64,7 +71,16 @@ export function turnContext(event: EventRecord, selected: PlanNode | undefined, 
     event: { id: event.id, name: event.name, startDate: event.startDate, endDate: event.endDate, referenceAt: event.referenceAt },
     selected: selected ? { id: selected.id, kind: selected.kind, name: selected.name } : null,
     directory: directory.map(({ id, kind, name, personType, role }) => ({ id, kind, name, personType, role })),
-    recentConversation: request.history.slice(-8).map(({ role, content, contextId }) => ({ role, content: inferenceText(content, 1600), contextId: directory.some((node) => node.id === contextId) ? contextId : null })),
     request: inferenceText(request.prompt)
+  }
+}
+/** Compact authoritative operational facts from the same captured graph, not
+ * historical query dumps. Explicit assignment periods retain precedence.
+ */
+export function operationalFacts(nodes: PlanNode[], edges: Relationship[]) {
+  return {
+    entities: nodes.map(({ id, name, kind, personType, role, status, startAt, endAt, dueAt, availabilitySlots, capacity, services, requirements }) => ({ id, name, kind, personType, role, status, startAt, endAt, dueAt, availabilitySlots, capacity, services, requirements })),
+    relationships: edges.map(({ id, source, target, type, startAt, endAt, dueAt, responsibility }) => ({ id, source, target, type, startAt, endAt, dueAt, responsibility })),
+    rules: 'These are actual current records. Use exact directed relationships and explicit assignment times. Untimed duties and missing availability prevent confirmed-free claims. Coordinators cannot acquire MANAGES or SUPERVISES roles without a separately approved role change. Existing assignments already shared with a replacement must not be duplicated.'
   }
 }

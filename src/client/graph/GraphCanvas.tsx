@@ -11,6 +11,7 @@ import { GraphAnimations, reducedMotion } from './animations'
 
 interface Props {
   viewKey: string; focalId: string; parentIds: string[]; nodes: PlanNode[]; relationships: Relationship[]
+  revision: number
   selectedId: string | null; onSelect: (id: string | null) => void; onExpand: (id: string) => void
 }
 
@@ -90,8 +91,8 @@ export function GraphCanvas(props: Props): React.JSX.Element {
   useEffect(() => {
     if (!loaded) return
     setError('')
-    animations.current?.update({ key: props.viewKey, rootId: props.focalId, elements: graphElements(props.nodes, props.relationships, props.focalId, props.parentIds) })
-  }, [props.viewKey, props.focalId, props.nodes, props.relationships, props.parentIds, loaded, fontRevision])
+    animations.current?.update({ key: props.viewKey, rootId: props.focalId, elements: graphElements(props.nodes, props.relationships, props.focalId, props.parentIds), revision: props.revision })
+  }, [props.viewKey, props.focalId, props.nodes, props.relationships, props.parentIds, props.revision, loaded, fontRevision])
   useEffect(() => {
     if (!loaded) return
     const preference = window.matchMedia('(prefers-reduced-motion: reduce)')

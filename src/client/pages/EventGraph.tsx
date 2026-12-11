@@ -12,13 +12,16 @@ import { visibleGraph } from '../graph/filtering'
 import { categories, category } from '../graph/presentation'
 import { interval } from '../lib/planning'
 import { getGraphView } from '../lib/api'
+import { useAssistantWidth } from '../assistant/useAssistantWidth'
 
 export function EventGraph(): React.JSX.Element {
-  const { snapshot, event, selectedId, selectNode, trail, expandNode, goToLevel, mode, openAssistant, openInspector, closePanels } = useWorkspace()
+  const { snapshot, event, graphRevision, selectedId, selectNode, trail, expandNode, goToLevel, mode, openAssistant, openInspector, closePanels } = useWorkspace()
+  const assistantWidth = useAssistantWidth(mode === 'assistant')
   const nodes = useNodes()
   const path = trail.length ? trail : event ? [event.id] : []
   const rootId = path.at(-1) ?? ''
   const [view, setView] = useState<GraphView | null>(null)
+  const [viewRevision, setViewRevision] = useState(graphRevision)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [retry, setRetry] = useState(0)
@@ -38,12 +41,12 @@ export function EventGraph(): React.JSX.Element {
     const controller = new AbortController()
     setLoading(true); setError('')
     if (eventId && rootId) void getGraphView(eventId, rootId, controller.signal).then((result) => {
-      if (!controller.signal.aborted) { setView(result); setLoading(false) }
+      if (!controller.signal.aborted) { setView(result); setViewRevision(graphRevision); setLoading(false) }
     }).catch((failure: unknown) => {
       if (!controller.signal.aborted) { setError(failure instanceof Error ? failure.message : 'Unable to load this graph.'); setLoading(false) }
     })
     return () => controller.abort()
-  }, [eventId, rootId, snapshot, retry])
+  }, [eventId, rootId, snapshot, graphRevision, retry])
   const currentView = view?.rootId === rootId && view.nodes.some((node) => node.id === rootId && node.eventId === eventId) ? view : null
   const selected = nodes.find((node) => node.id === selectedId)
   const filterKey = `${eventId}/${rootId}`
@@ -56,11 +59,12 @@ export function EventGraph(): React.JSX.Element {
       <div className="graph-navigation"><Button variant="ghost" className="icon-button" aria-label="Back to previous graph" disabled={path.length < 2} onClick={() => goToLevel(path.length - 2)}><ArrowLeft size={17} /></Button><nav aria-label="Graph breadcrumbs">{path.map((id, index) => <span key={id}>{index > 0 && <ChevronRight size={13} />}<button aria-current={index === path.length - 1 ? 'location' : undefined} onClick={() => goToLevel(index)} title={name(id)}>{name(id)}</button></span>)}</nav></div>
       <div className="workspace-panel-actions"><Button variant={mode === 'assistant' ? 'primary' : 'ghost'} aria-expanded={mode === 'assistant'} aria-controls="assistant-panel" onClick={mode === 'assistant' ? closePanels : openAssistant}><Sparkles size={16} />Assistant</Button><Button variant="ghost" className="icon-button" aria-label={mode === 'inspection' ? 'Close information' : 'Open information'} aria-expanded={mode === 'inspection'} aria-controls="information-panel" onClick={mode === 'inspection' ? closePanels : openInspector}>{mode === 'inspection' ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}</Button></div>
     </div>
-    <div className="event-workspace" data-mode={mode} onKeyDown={(key) => { if (key.key === 'Escape') closePanels() }}>
+    <div ref={assistantWidth.workspace} style={assistantWidth.style} className="event-workspace" data-mode={mode} data-resizing={assistantWidth.dragging} onKeyDown={(key) => { if (key.key === 'Escape') closePanels() }}>
+      {mode === 'assistant' && <div className="assistant-resize-handle" {...assistantWidth.handle} />}
       <section className="planning-surface" aria-label="Event Graph workspace">
         <div className="graph-toolbar">{currentView && <ConnectionFilters view={currentView} selectedIds={visibleIds} onChange={(ids) => setFilters((previous) => ({ ...previous, [filterKey]: ids }))} />}<Button variant="ghost" className="icon-button" aria-label="Reload graph" disabled={loading} onClick={() => setRetry((previous) => previous + 1)}><RefreshCw size={15} /></Button></div>
         <div className="graph-view-container" aria-busy={loading}>
-          {view && <div className="graph-mounted-view" inert={!currentView}><GraphCanvas viewKey={displayedKey} focalId={view.rootId} parentIds={view.parentNodeIds} nodes={visibleNodes} relationships={visibleEdges} selectedId={currentView ? selectedId : null} onSelect={selectNode} onExpand={expandNode} /></div>}
+          {view && <div className="graph-mounted-view" inert={!currentView}><GraphCanvas viewKey={displayedKey} focalId={view.rootId} parentIds={view.parentNodeIds} nodes={visibleNodes} relationships={visibleEdges} revision={viewRevision} selectedId={currentView ? selectedId : null} onSelect={selectNode} onExpand={expandNode} /></div>}
           {loading && <div className="graph-view-status" role="status">Reading connections…</div>}
           {error && <div className="graph-view-error" role="alert"><p>{error}</p><Button onClick={() => setRetry(retry + 1)}>Retry</Button></div>}
           {!currentView && !loading && !error && <EmptyState title="No graph to display" />}

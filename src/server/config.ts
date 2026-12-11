@@ -1,4 +1,4 @@
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, statSync, realpathSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
@@ -27,6 +27,7 @@ export function readConfig(development = false) {
     throw new Error('GATHER_DB_PATH must be an absolute database directory path')
   }
   const databasePath = resolve(configuredPath)
+  if (databasePath.split('/').some((part) => part.endsWith('.original')) || existsSync(databasePath) && realpathSync(databasePath) !== databasePath) throw new Error('GATHER_DB_PATH cannot refer to an original backup or a symbolic-link alias')
   if (databasePath.endsWith('.rl') || databasePath === '/') {
     throw new Error('GATHER_DB_PATH must be an absolute database directory path')
   }

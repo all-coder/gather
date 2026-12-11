@@ -4,6 +4,7 @@ import { readNvidiaConfig } from '../config.ts'
 import { log } from '../diagnostics.ts'
 import { inferenceLimiter } from './rate-limiter.ts'
 import { AssistantError, type Emit } from './types.ts'
+import { fitContext, estimateTokens, modelContextProfile } from './model-context.ts'
 
 let client: OpenAI | undefined
 function api(): OpenAI {
@@ -33,6 +34,9 @@ export class TurnInference {
 
   async request(messages: ChatCompletionMessageParam[], options: { json?: boolean; delta?: (text: string) => void } = {}): Promise<string> {
     this.signal.throwIfAborted()
+    messages = fitContext(messages)
+    const profile = modelContextProfile()
+    log('debug', 'assistant.context', 'dispatch_budget', { ...profile, estimatedInputTokens: estimateTokens(messages) })
     if (this.calls >= 3) throw new AssistantError('This turn reached its inference limit.', 'CALL_LIMIT')
     const sdk = api()
     const deadline = new AbortController()
@@ -61,7 +65,8 @@ export class TurnInference {
           if (this.calls >= 3) throw new AssistantError('This turn reached its inference limit.', 'CALL_LIMIT')
           this.calls++
           startedAt = performance.now()
-          initialTimer = timeout(45_000, 'NVIDIA did not return an initial response within 45 seconds.', 'INITIAL_TIMEOUT')
+          const initialMs = options.delta ? 45_000 : 90_000
+          initialTimer = timeout(initialMs, `NVIDIA did not return an initial response within ${initialMs / 1000} seconds.`, 'INITIAL_TIMEOUT')
           durationTimer = timeout(120_000, 'NVIDIA exceeded the maximum inference duration of 120 seconds.', 'INFERENCE_TIMEOUT')
           this.emit({ type: 'status', message: options.delta ? 'Writing an answer…' : 'Preparing event queries…', queued: false })
           log('info', 'assistant.nvidia', 'request_started', { call: this.calls, queueMs: startedAt - queuedAt, streaming: !!options.delta })

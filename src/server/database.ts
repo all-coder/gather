@@ -15,6 +15,7 @@ import { DATASET, MODEL } from '../../data/seed.ts'
 import type { ParamValue } from '@relate/relate'
 import { log, registerDiagnosticNames } from './diagnostics.ts'
 import { classifyRead } from './assistant/store.ts'
+import { changes, eventState, fingerprint, type ChangeSet } from './assistant/operations.ts'
 
 const loadNative = createRequire(import.meta.url)
 export class DatabaseUnavailableError extends Error {}
@@ -22,12 +23,14 @@ export class EventNotFoundError extends Error {}
 export class RecordNotFoundError extends Error {}
 export class ConflictError extends Error {}
 export class ValidationError extends Error {}
+export class CommittedVerificationError extends Error {}
 function payload(row: Record<string, unknown>): unknown {
   if (typeof row.payload !== 'string') throw new Error('Invalid stored payload')
   return JSON.parse(row.payload)
 }
 
 export class GatherDatabase {
+  readonly sessionId = randomUUID()
   private database: Database | undefined
   private connection: Connection | undefined
   private attempted = false
@@ -190,6 +193,56 @@ export class GatherDatabase {
     const rows = session.run('Save shared entity', queries.update, { eventId, id, revision: patch.revision, nextRevision: next.revision, payload: JSON.stringify(next) })
     if (!rows.length) throw new ConflictError('This record changed. Reload its details before saving again.')
     return this.getSnapshot(eventId, session)
+  }
+  /** Only the validated, approved diff reaches the shared JSON-payload store.
+   * No model-generated text is ever run against this connection.
+   */
+  commitAgentChanges(eventId: string, expectedBefore: Dataset, after: Dataset, revalidate: () => void): { diff: ChangeSet; traces: AssistantQuery[] } {
+    this.initialize()
+    if (!this.connection) throw new DatabaseUnavailableError('Database connection unavailable')
+    const connection = this.connection
+    connection.setStatementTimeout(5000)
+    connection.begin()
+    const session = new QuerySession(connection)
+    let committed = false
+    try {
+      const workspace = this.getSnapshot(undefined, session)
+      const exists = workspace.data.events.some((n) => n.id === eventId)
+      const actualBefore = exists ? eventState(this.getSnapshot(eventId, session).data, eventId) : { events: [], nodes: [], relationships: [] }
+      if (fingerprint(actualBefore) !== fingerprint(eventState(expectedBefore, eventId))) throw new ConflictError('The database changed after this proposal. Request a fresh proposal before confirming.')
+      revalidate()
+      const diff = changes(actualBefore, after)
+      for (const node of diff.nodes.created) {
+        if (session.run('Check global entity identity', 'MATCH (n:GatherPlan {id:$id}) RETURN n.id AS id LIMIT 1', { id: node.id }).length) throw new ConflictError('A proposed entity identifier already exists. Request a fresh proposal.')
+      }
+      const writeStart = session.traces.length
+      for (const edge of [...diff.relationships.removed, ...diff.relationships.updated]) session.run('Remove approved relationship', 'MATCH (a:GatherPlan {dataset:$dataset, model:$model, eventId:$eventId})-[r {dataset:$dataset, model:$model, eventId:$eventId, id:$id}]->(b:GatherPlan {dataset:$dataset, model:$model, eventId:$eventId}) DELETE r', { eventId, id: edge.id })
+      for (const node of diff.nodes.removed) session.run('Remove approved entity', 'MATCH (n:GatherPlan {dataset:$dataset, model:$model, eventId:$eventId, id:$id}) DELETE n', { eventId, id: node.id })
+      for (const node of diff.nodes.created) session.run('Create approved entity', queries.create, { eventId, id: node.id, kind: node.kind, revision: node.revision, payload: JSON.stringify(node) })
+      for (const node of diff.nodes.updated) {
+        const old = allNodes(actualBefore).find((n) => n.id === node.id)!
+        if (!session.run('Update approved entity', queries.update, { eventId, id: node.id, revision: old.revision, nextRevision: node.revision, payload: JSON.stringify(node) }).length) throw new ConflictError('An entity changed during execution')
+      }
+      for (const edge of [...diff.relationships.created, ...diff.relationships.updated]) {
+        const found = session.run('Check relationship identity', 'MATCH ()-[r {id:$id}]->() RETURN r.id AS id LIMIT 1', { id: edge.id })
+        if (found.length) throw new ConflictError('A proposed relationship identifier already exists')
+        session.run('Create approved relationship', `MATCH (a:GatherPlan {dataset:$dataset, model:$model, eventId:$eventId, id:$source}), (b:GatherPlan {dataset:$dataset, model:$model, eventId:$eventId, id:$target}) CREATE (a)-[r:${edge.type} {dataset:$dataset, model:$model, eventId:$eventId, id:$id, payload:$payload}]->(b) RETURN r.id AS id`, { eventId, id: edge.id, source: edge.source, target: edge.target, payload: JSON.stringify(edge) })
+      }
+      const writeEnd = session.traces.length
+      const verified = eventState(this.getSnapshot(eventId, session).data, eventId)
+      if (fingerprint(verified) !== fingerprint(eventState(after, eventId))) throw new ValidationError('Transaction verification did not match the approved changes')
+      const bookmark = connection.commit()
+      committed = true
+      const committedState = eventState(this.getSnapshot(eventId, new QuerySession(connection)).data, eventId)
+      if (fingerprint(committedState) !== fingerprint(verified)) throw new CommittedVerificationError('Commit completed, but its resulting state could not be verified. Refresh the graph before making another proposal.')
+      log('info', 'assistant.transaction', 'committed_and_verified', { eventId, bookmark })
+      return { diff: changes(actualBefore, committedState), traces: session.traces.slice(writeStart, writeEnd).filter((trace) => !trace.name.startsWith('Check')).map((trace) => ({ id: randomUUID(), purpose: trace.name, query: trace.cypher, parameters: trace.parameters, rowCount: trace.rowCount, durationMs: trace.elapsedMs ?? 0, results: trace.rows, limited: false, previewTruncated: trace.truncated, mode: 'write' as const })) }
+    } catch (error) {
+      if (committed) throw new CommittedVerificationError('The transaction committed, but post-commit verification failed. Do not repeat it; refresh the graph and review server diagnostics.', { cause: error })
+      try { connection.rollback() } catch (rollbackError) { log('error', 'assistant.transaction', 'rollback_failed', { error: rollbackError }) }
+      log('error', 'assistant.transaction', 'rolled_back', { eventId, error })
+      throw error
+    }
   }
   close(): void {
     const connection = this.connection

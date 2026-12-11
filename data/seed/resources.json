@@ -1,0 +1,9 @@
+[
+  {"id":"h27-res-laptops","eventId":"h27-event","kind":"Resource","name":"24 workshop laptops","description":"Configured loan devices for the applied AI lab.","capacity":24,"status":"confirmed"},
+  {"id":"h27-res-sensors","eventId":"h27-event","kind":"Resource","name":"20 sensor kits","description":"Reusable connected device kits for paired workshop exercises.","capacity":20,"status":"confirmed"},
+  {"id":"h27-res-projectors","eventId":"h27-event","kind":"Resource","name":"Projection kit","description":"Three projectors with adapters; shared across morning and afternoon workshops.","capacity":3,"status":"confirmed"},
+  {"id":"h27-res-audio","eventId":"h27-event","kind":"Resource","name":"Stage audio kit","description":"Four wireless microphones, PA and mixing desk for sequential stage sessions.","capacity":1,"status":"confirmed"},
+  {"id":"h27-res-labels","eventId":"h27-event","kind":"Resource","name":"Dietary service labels","description":"Approved allergen cards used across breakfast and lunch.","status":"pending"},
+  {"id":"h27-res-badges","eventId":"h27-event","kind":"Resource","name":"Badge & print stock","description":"Badge stock, workshop workbooks and event signs from one supplier.","capacity":500,"status":"confirmed"},
+  {"id":"h27-res-shuttles","eventId":"h27-event","kind":"Resource","name":"Accessible shuttle fleet","description":"Two vehicles with drivers and wheelchair access.","capacity":2,"status":"confirmed"}
+]

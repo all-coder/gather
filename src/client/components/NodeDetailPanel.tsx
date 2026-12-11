@@ -12,7 +12,7 @@ import { EntityEditor } from './EntityEditor'
 import { QueryInspector } from './QueryInspector'
 
 export function NodeDetailPanel({ node }: { node: PlanNode }): React.JSX.Element {
-  const { event, snapshot, closePanels, expandNode, openAssistant } = useWorkspace()
+  const { event, snapshot, graphRevision, closePanels, expandNode, openAssistant } = useWorkspace()
   const eventNodes = useNodes()
   const [context, setContext] = useState<NodeContext | null>(null)
   const [error, setError] = useState('')
@@ -26,7 +26,7 @@ export function NodeDetailPanel({ node }: { node: PlanNode }): React.JSX.Element
       if (!controller.signal.aborted) setContext(result)
     }).catch((failure: unknown) => { if (!controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Unable to read this record.') })
     return () => controller.abort()
-  }, [eventId, node.id, node.revision, retry])
+  }, [eventId, node.id, node.revision, graphRevision, retry])
   const record = context?.node ?? node
   const related = context?.nodes ?? []
   const edges = context?.relationships ?? []

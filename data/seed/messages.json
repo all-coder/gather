@@ -1,0 +1,5 @@
+[
+  {"id":"h27-msg-kits","eventId":"h27-event","kind":"Message","name":"Workshop delivery window confirmed","description":"Circuit Lab Supply confirms equipment handoff to Iman at 07:00 on 18 May. Sam will verify the device images before the workshops.","receivedAt":"2027-05-16T15:10","unread":true,"status":"confirmed"},
+  {"id":"h27-msg-menu","eventId":"h27-event","kind":"Message","name":"Dietary counts awaiting approval","description":"Green Table Kitchen asks Jules and Robin to approve the final dietary breakdown by noon on 17 May.","receivedAt":"2027-05-16T14:20","unread":true,"status":"pending"},
+  {"id":"h27-msg-stage","eventId":"h27-event","kind":"Message","name":"Shared stage briefing","description":"ClearWave Audio and Lumen Visuals will join Sam for the 07:30 stage check. Caption feed testing is included.","receivedAt":"2027-05-16T11:30","unread":false,"status":"confirmed"}
+]

@@ -12,6 +12,7 @@ import { log } from '../diagnostics.ts'
 const loadNative = createRequire(import.meta.url)
 const properties = (record: PlanNode | Relationship): Record<string, ParamValue> => ({
   ...Object.fromEntries(Object.entries(record).filter(([, value]) => value === null || ['string', 'number', 'boolean'].includes(typeof value))),
+  ...('availabilitySlots' in record && record.availabilitySlots ? { availabilitySlotsJson: JSON.stringify(record.availabilitySlots) } : {}),
   dataset: DATASET, model: MODEL, payload: JSON.stringify(record)
 })
 
@@ -19,7 +20,7 @@ const properties = (record: PlanNode | Relationship): Record<string, ParamValue>
  * It is closed before a native read-only handle sees any generated statement.
  * No operational store is written or checkpointed by this module.
  */
-export function createEventReader(nodes: PlanNode[], edges: Relationship[]): { connection: Connection; close: () => void } {
+export function createEventReader(nodes: PlanNode[], edges: Relationship[], writable = false): { connection: Connection; close: () => void } {
   const { Database: NativeDatabase } = loadNative('@relate/relate') as typeof import('@relate/relate')
   const directory = mkdtempSync(join(tmpdir(), 'gather-assistant-'))
   const path = join(directory, 'event')
@@ -39,7 +40,7 @@ export function createEventReader(nodes: PlanNode[], edges: Relationship[]): { c
   try {
     const eventId = nodes.find((node) => node.kind === 'Event')?.id
     const ids = new Set(nodes.map((node) => node.id))
-    if (!eventId || nodes.some((node) => node.eventId !== eventId) || edges.some((edge) => edge.eventId !== eventId || !ids.has(edge.source) || !ids.has(edge.target) || !relationshipTypes.includes(edge.type))) throw new AssistantError('The event projection contains inconsistent scope or endpoints.', 'EVENT_SCOPE')
+    if ((!eventId && !(writable && !nodes.length && !edges.length)) || nodes.some((node) => node.eventId !== eventId) || edges.some((edge) => edge.eventId !== eventId || !ids.has(edge.source) || !ids.has(edge.target) || !relationshipTypes.includes(edge.type))) throw new AssistantError('The event projection contains inconsistent scope or endpoints.', 'EVENT_SCOPE')
     writer = NativeDatabase.open(path)
     materializer = writer.connect()
     materializer.setStatementTimeout(5000)
@@ -52,6 +53,7 @@ export function createEventReader(nodes: PlanNode[], edges: Relationship[]): { c
       properties: properties(edge)
     }).consume()
     materializer.commit()
+    if (writable) return { connection: materializer, close }
     materializer.close(); materializer = undefined
     writer.close(); writer = undefined
     reader = NativeDatabase.open(path, { readOnly: true })

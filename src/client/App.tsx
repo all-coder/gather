@@ -20,7 +20,7 @@ function PageContent(): React.JSX.Element {
   }
 }
 function WorkspaceShell(): React.JSX.Element {
-  const { snapshot, page, event, loading, error, refresh, navigate, preferences } = useWorkspace()
+  const { snapshot, page, event, loading, error, syncError, refresh, navigate, preferences } = useWorkspace()
   const content = useRef<HTMLElement>(null)
   const globalPage = ['All Events', 'Settings'].includes(page)
   useEffect(() => { content.current?.scrollTo({ top: 0 }) }, [page, event?.id])
@@ -30,6 +30,7 @@ function WorkspaceShell(): React.JSX.Element {
       <TopNavigation />
       <main ref={content} id="main-content" className="main-content" tabIndex={-1}>
         <div className={`page-container ${page === 'Event Graph' ? 'graph-page' : ''}`} key={`${page}-${event?.id}`}>
+          {syncError && <div className="inline-notice" role="alert">{syncError}<Button variant="ghost" onClick={() => { void refresh() }}>Reload database</Button></div>}
           {loading ? <div className="loading-state" role="status"><RefreshCw size={24} /><h2>Opening your workspace…</h2><p>Reading the operational graph from RelateDB.</p></div>
             : error ? <div className="error-state" role="alert"><CircleAlert size={28} /><h2>We couldn’t open your workspace</h2><p>{error}</p><Button onClick={() => { void refresh() }}>Try again</Button></div>
               : snapshot ? (!event && !globalPage ? <EmptyState title="No current event" action={<Button onClick={() => navigate('All Events')}>All events</Button>} /> : <PageContent />)

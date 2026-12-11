@@ -17,8 +17,8 @@ async function snapshotRequest(method: 'get' | 'post' | 'patch', path: string, d
     return result.snapshot
   } catch (error) { return failure(error) }
 }
-export const getWorkspace = (signal: AbortSignal): Promise<Snapshot> => snapshotRequest('get', '/workspace', undefined, signal)
-export const getEventSnapshot = (eventId: string, signal: AbortSignal): Promise<Snapshot> => snapshotRequest('get', `/events/${encodeURIComponent(eventId)}/snapshot`, undefined, signal)
+export const getWorkspace = (signal?: AbortSignal): Promise<Snapshot> => snapshotRequest('get', '/workspace', undefined, signal)
+export const getEventSnapshot = (eventId: string, signal?: AbortSignal): Promise<Snapshot> => snapshotRequest('get', `/events/${encodeURIComponent(eventId)}/snapshot`, undefined, signal)
 export const createEvent = (data: CreateEventInput): Promise<Snapshot> => snapshotRequest('post', '/events', data)
 export const updateNode = (eventId: string, id: string, data: PatchNodeInput): Promise<Snapshot> => snapshotRequest('patch', `/events/${encodeURIComponent(eventId)}/nodes/${encodeURIComponent(id)}`, data)
 export async function getGraphView(eventId: string, rootId: string, signal: AbortSignal): Promise<GraphView> {

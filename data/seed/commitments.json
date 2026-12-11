@@ -1,0 +1,6 @@
+[
+  {"id":"h27-com-kits","eventId":"h27-event","kind":"Commitment","name":"Workshop equipment delivery","description":"Circuit Lab Supply will deliver configured laptops and sensor kits during load-in.","dueAt":"2027-05-18T07:00","status":"confirmed"},
+  {"id":"h27-com-meals","eventId":"h27-event","kind":"Commitment","name":"Final meal service confirmation","description":"Green Table Kitchen will confirm 450 lunches after receiving the approved dietary counts.","dueAt":"2027-05-17T13:00","status":"pending"},
+  {"id":"h27-com-captions","eventId":"h27-event","kind":"Commitment","name":"Caption crew confirmation","description":"OpenWords Access confirms two captioners and a morning feed test.","dueAt":"2027-05-17T16:00","status":"confirmed"},
+  {"id":"h27-com-runbook","eventId":"h27-event","kind":"Commitment","name":"Approved program handoff","description":"Maya will hand the signed-off run sheet to technical and marketing leads.","dueAt":"2027-05-17T17:00","status":"pending"}
+]
