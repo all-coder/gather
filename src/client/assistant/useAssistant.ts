@@ -1,0 +1,100 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { AssistantEvent, ChatMessage, Conversation } from '../../shared/assistant'
+import { streamAssistant } from './api'
+import { loadConversations, newConversation, persistConversations, type SavedConversations } from './history'
+
+type Store = Record<string, SavedConversations>
+interface Running { eventId: string; conversationId: string; messageId: string; controller: AbortController }
+export function useAssistant(eventId: string, selectedId: string | null) {
+  const [store, setStore] = useState<Store>({})
+  const [running, setRunning] = useState<Running | null>(null)
+  const [status, setStatus] = useState('')
+  const [storageError, setStorageError] = useState('')
+  const pending = useRef<Running | null>(null)
+  const latest = useRef(store)
+  latest.current = store
+  const update = useCallback((eventKey: string, conversationId: string, change: (conversation: Conversation) => Conversation): void => {
+    setStore((previous) => {
+      const saved = previous[eventKey]
+      if (!saved) return previous
+      return { ...previous, [eventKey]: { ...saved, conversations: saved.conversations.map((item) => item.id === conversationId ? change(item) : item) } }
+    })
+  }, [])
+  const stop = useCallback((): void => {
+    const task = pending.current
+    if (!task) return
+    task.controller.abort()
+    update(task.eventId, task.conversationId, (conversation) => ({ ...conversation, messages: conversation.messages.map((message) => message.id === task.messageId ? { ...message, interrupted: true } : message) }))
+    pending.current = null
+    setRunning(null); setStatus('')
+  }, [update])
+  useEffect(() => {
+    stop()
+    if (!eventId) return
+    if (latest.current[eventId]) return
+    let saved: SavedConversations
+    try { saved = loadConversations(eventId) }
+    catch {
+      const conversation = newConversation(eventId)
+      saved = { activeId: conversation.id, conversations: [conversation] }
+      setStorageError('Saved conversations could not be read. This conversation is kept in memory until local storage is available.')
+    }
+    setStore((previous) => previous[eventId] ? previous : { ...previous, [eventId]: saved })
+  }, [eventId, stop])
+  useEffect(() => () => pending.current?.controller.abort(), [])
+  useEffect(() => {
+    const persist = (): void => {
+      try {
+        for (const [id, saved] of Object.entries(latest.current)) persistConversations(id, saved)
+        setStorageError('')
+      } catch { setStorageError('Conversation history could not be saved on this device. Keep this tab open to retain it.') }
+    }
+    const timer = window.setTimeout(persist, 350)
+    window.addEventListener('pagehide', persist)
+    return () => { window.clearTimeout(timer); window.removeEventListener('pagehide', persist) }
+  }, [store])
+  const saved = store[eventId]
+  const conversation = saved?.conversations.find((item) => item.id === saved.activeId)
+  const setDraft = (draft: string): void => { if (conversation) update(eventId, conversation.id, (item) => ({ ...item, draft })) }
+  const createConversation = (): void => {
+    stop()
+    const next = newConversation(eventId)
+    setStore((previous) => ({ ...previous, [eventId]: { activeId: next.id, conversations: [next, ...(previous[eventId]?.conversations ?? [])].slice(0, 10) } }))
+  }
+  const openConversation = (id: string): void => {
+    stop()
+    setStore((previous) => {
+      const value = previous[eventId]
+      return value?.conversations.some((item) => item.id === id) ? { ...previous, [eventId]: { ...value, activeId: id } } : previous
+    })
+  }
+  const send = async (text: string): Promise<void> => {
+    const prompt = text.trim().slice(0, 4000)
+    if (!prompt || !conversation || pending.current || !eventId) return
+    const assistant: ChatMessage = { id: crypto.randomUUID(), role: 'assistant', text: '', queries: [], actions: [], interrupted: true }
+    const user: ChatMessage = { id: crypto.randomUUID(), role: 'user', text: prompt, contextId: selectedId, queries: [], actions: [] }
+    const task: Running = { eventId, conversationId: conversation.id, messageId: assistant.id, controller: new AbortController() }
+    pending.current = task; setRunning(task); setStatus('Connecting…')
+    const history = conversation.messages.filter((message) => message.text && !message.error && !message.interrupted).slice(-8).map((message) => ({ role: message.role, content: message.text.slice(0, 1600), contextId: message.contextId }))
+    update(eventId, conversation.id, (item) => ({ ...item, title: item.messages.length ? item.title : prompt.slice(0, 80), draft: '', updatedAt: new Date().toISOString(), messages: [...item.messages, user, assistant].slice(-80) }))
+    const modify = (change: (message: ChatMessage) => ChatMessage): void => update(task.eventId, task.conversationId, (item) => ({ ...item, messages: item.messages.map((message) => message.id === assistant.id ? change(message) : message) }))
+    const receive = (event: AssistantEvent): void => {
+      if (task.controller.signal.aborted) return
+      if (event.type === 'status' && pending.current === task) setStatus(event.message)
+      else if (event.type === 'cypher_result') modify((message) => ({ ...message, queries: [...message.queries.filter((item) => item.id !== event.id), event] }))
+      else if (event.type === 'cypher_error') modify((message) => ({ ...message, queryErrors: [...(message.queryErrors ?? []), event] }))
+      else if (event.type === 'text_delta') modify((message) => ({ ...message, text: message.text + event.text }))
+      else if (event.type === 'suggested_actions') modify((message) => ({ ...message, actions: event.actions }))
+      else if (event.type === 'error') modify((message) => ({ ...message, error: event.message, actions: [] }))
+      else if (event.type === 'done') modify((message) => ({ ...message, interrupted: event.cancelled }))
+    }
+    try { await streamAssistant(eventId, { prompt, selectedId, history }, task.controller.signal, receive) }
+    catch (error) {
+      if (!task.controller.signal.aborted) modify((message) => ({ ...message, error: error instanceof Error ? error.message : 'The assistant connection failed.', interrupted: false, actions: [] }))
+    } finally {
+      if (pending.current === task) { pending.current = null; setRunning(null); setStatus('') }
+    }
+  }
+  return { conversation, conversations: saved?.conversations ?? [], setDraft, createConversation, openConversation, send, stop, busy: !!running, status, storageError }
+}
+export type AssistantState = ReturnType<typeof useAssistant>
