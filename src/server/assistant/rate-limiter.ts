@@ -1,4 +1,7 @@
-interface Ticket { signal: AbortSignal; resolve: () => void; reject: (error: unknown) => void; abort: () => void }
+import { log } from '../diagnostics.ts'
+import { AsyncLocalStorage } from 'node:async_hooks'
+
+interface Ticket { signal: AbortSignal; resolve: () => void; reject: (error: unknown) => void; abort: () => void; startedAt: number }
 
 export class RollingLimiter {
   private starts: number[] = []
@@ -9,21 +12,33 @@ export class RollingLimiter {
   run<T>(signal: AbortSignal, waiting: () => void, start: () => PromiseLike<T>): Promise<T> {
     signal.throwIfAborted()
     return new Promise<T>((resolve, reject) => {
-      const ticket: Ticket = { signal, resolve: () => {
+      const ticket: Ticket = { signal, startedAt: performance.now(), resolve: AsyncLocalStorage.bind(() => {
+        log('debug', 'assistant.limiter', 'dispatched', { queued: this.queue.length, startsInWindow: this.starts.length, waitMs: performance.now() - ticket.startedAt })
         try { Promise.resolve(start()).then(resolve, reject) } catch (error) { reject(error) }
-      }, reject, abort: () => {
+      }), reject, abort: () => {
         this.queue = this.queue.filter((entry) => entry !== ticket)
+        log('info', 'assistant.limiter', 'queue_cancelled', { queued: this.queue.length, waitMs: performance.now() - ticket.startedAt, reason: signal.reason })
         reject(signal.reason)
         this.drain()
       } }
       signal.addEventListener('abort', ticket.abort, { once: true })
       this.queue.push(ticket)
-      if (this.delay() > 0 || this.queue.length > 1) waiting()
+      log('debug', 'assistant.limiter', 'queued', { queued: this.queue.length, startsInWindow: this.starts.length, delayMs: this.delay() })
+      if (this.delay() > 0 || this.queue.length > 1) {
+        try { waiting() } catch (error) {
+          this.queue = this.queue.filter((entry) => entry !== ticket)
+          signal.removeEventListener('abort', ticket.abort)
+          reject(error)
+          this.drain()
+          return
+        }
+      }
       this.drain()
     })
   }
 
   defer(milliseconds: number): void {
+    log('warn', 'assistant.limiter', 'provider_cooldown', { milliseconds, queued: this.queue.length })
     this.blockedUntil = Math.max(this.blockedUntil, performance.now() + milliseconds)
     this.drain()
   }

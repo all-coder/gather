@@ -7,6 +7,9 @@ import { ConflictError, DatabaseUnavailableError, EventNotFoundError, RecordNotF
 import type { readConfig } from './config.ts'
 import { assistantRequestSchema } from '../shared/assistant.ts'
 import { assistantStream } from './assistant/http.ts'
+import { randomUUID } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { log, withDiagnostics } from './diagnostics.ts'
 
 const contentTypes: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8',
@@ -51,7 +54,12 @@ export function createHandler(database: GatherDatabase, config: ReturnType<typeo
     ...(config.development ? ['127.0.0.1:3001', 'localhost:3001'] : []),
     ...(config.publicOrigin ? [new URL(config.publicOrigin).host] : [])
   ])
-  return async (request: IncomingMessage, response: ServerResponse): Promise<void> => {
+  return async (request: IncomingMessage, response: ServerResponse): Promise<void> => withDiagnostics(randomUUID(), async () => {
+    const started = performance.now()
+    const route = request.url?.split('?')[0]
+    log('info', 'http', 'request_started', { method: request.method, route })
+    response.once('finish', AsyncLocalStorage.bind(() => log('info', 'http', 'request_completed', { method: request.method, route, status: response.statusCode, durationMs: performance.now() - started })))
+    response.once('close', AsyncLocalStorage.bind(() => { if (!response.writableFinished) log('warn', 'http', 'request_disconnected', { method: request.method, route, status: response.statusCode, durationMs: performance.now() - started }) }))
     response.setHeader('X-Content-Type-Options', 'nosniff')
     response.setHeader('X-Frame-Options', 'DENY')
     response.setHeader('Referrer-Policy', 'same-origin')
@@ -162,6 +170,7 @@ export function createHandler(database: GatherDatabase, config: ReturnType<typeo
       })
       response.end(method === 'HEAD' ? undefined : body)
     } catch (error) {
+      log('error', 'http', 'request_failed', { error, route })
       if (response.headersSent || response.destroyed) {
         response.destroy()
         return
@@ -181,9 +190,8 @@ export function createHandler(database: GatherDatabase, config: ReturnType<typeo
       } else if (error && typeof error === 'object' && 'code' in error && ['ENOENT', 'EISDIR', 'ENOTDIR'].includes(String(error.code))) {
         failure(response, 404, 'NOT_FOUND', 'File not found. Build Gather before starting the production server.')
       } else {
-        console.error('Gather request failed:', error)
         failure(response, 500, 'INTERNAL_ERROR', 'Gather could not complete this operation. Review the server diagnostics before retrying.')
       }
     }
-  }
+  })
 }

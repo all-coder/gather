@@ -1,4 +1,4 @@
-import { Aperture, CalendarDays, ChevronsUpDown, Inbox, ListTodo, Network, Settings, type LucideIcon } from 'lucide-react'
+import { CalendarDays, ChevronsUpDown, Inbox, ListTodo, Network, Settings, type LucideIcon } from 'lucide-react'
 import { useWorkspace } from '../context/WorkspaceContext'
 import type { Page } from '../types/navigation'
 import { ThemeToggle } from './ThemeToggle'
@@ -10,7 +10,7 @@ export function TopNavigation(): React.JSX.Element {
     <Icon size={16} /><span>{label}</span>{label === 'Inbox' && unread > 0 && <span className="nav-count">{unread}</span>}
   </button>
   return <header className="topbar">
-    <button className="brand" onClick={() => navigate('All Events')} aria-label="Gather home"><Aperture size={25} className="brand-icon" /><span>Gather<span className="brand-period">.</span></span></button>
+    <button className="brand" onClick={() => navigate('All Events')} aria-label="Gather home"><img src="/gather-icon.svg" width={25} height={25} className="brand-icon" alt="" /><span>Gather<span className="brand-period">.</span></span></button>
     <nav className="top-navigation" aria-label="Main navigation">
       {item('All Events', CalendarDays)}
       <label className="event-selector"><span className="sr-only">Current event</span><select value={event?.id ?? ''} onChange={(change) => selectEvent(change.target.value)} disabled={!snapshot?.data.events.length}>

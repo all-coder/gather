@@ -3,7 +3,18 @@ import { homedir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 import { z } from 'zod'
 
+export function readNvidiaConfig() {
+  const apiKey = process.env.NVIDIA_NIM_API_KEY?.trim()
+  const model = process.env.NVIDIA_MODEL?.trim()
+  const baseURL = process.env.NVIDIA_BASE_URL?.trim()
+  if (!apiKey || !model || !baseURL) throw new Error('Set NVIDIA_NIM_API_KEY, NVIDIA_MODEL and NVIDIA_BASE_URL in the backend .env, then restart Gather.')
+  const url = new URL(baseURL)
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) throw new Error('NVIDIA_BASE_URL must be an HTTPS provider URL without credentials, query or fragment.')
+  return { apiKey, model, baseURL }
+}
+
 export function readConfig(development = false) {
+  if (process.env.GATHER_LOG_LEVEL && !['debug', 'info', 'warn', 'error'].includes(process.env.GATHER_LOG_LEVEL)) throw new Error('GATHER_LOG_LEVEL must be debug, info, warn or error')
   const environment = z.object({
     GATHER_DB_PATH: z.string().optional(),
     GATHER_PUBLIC_ORIGIN: z.url().optional()

@@ -1,50 +1,29 @@
-import { z } from 'zod'
+import { log } from '../diagnostics.ts'
 import { AssistantError, type Emit } from './types.ts'
 
-export const answerSchema = z.object({ answer: z.string().min(1).max(6000), actions: z.array(z.string().max(40)).max(3) }).strict()
 export class AnswerStream {
   private raw = ''
-  private sent = ''
   private readonly emit: Emit
   constructor(emit: Emit) { this.emit = emit }
   append(chunk: string): void {
     this.raw += chunk
-    const prefix = /^\s*\{\s*"answer"\s*:\s*"/.exec(this.raw)
-    if (!prefix) return
-    const start = prefix[0].length
-    let end = start
-    while (end < this.raw.length) {
-      const char = this.raw[end]
-      if (char === '"') break
-      if (char === '\\') {
-        const next = this.raw[end + 1]
-        if (!next) break
-        if (next === 'u') {
-          if (!/^[0-9a-fA-F]{4}$/.test(this.raw.slice(end + 2, end + 6))) break
-          end += 6
-        } else if ('"\\/bfnrt'.includes(next)) end += 2
-        else return
-      } else {
-        if (char.charCodeAt(0) < 32) return
-        end++
-      }
+    if (this.raw.length > 20_000) throw new AssistantError('NVIDIA exceeded the answer size limit.', 'ANSWER_TOO_LARGE')
+  }
+  finish(raw: string): string {
+    // Publish only after completion: truncation or analysis markers must not
+    // leave malformed JSON or partial internal text in conversation history.
+    const answer = raw.trim()
+    const invalid = !answer || raw !== this.raw || ['{', '[', '"', '`'].some((prefix) => answer.startsWith(prefix)) ||
+      /<\/?(?:think|analysis|reasoning)\b|\[\/?(?:analysis|think|reasoning)\]|<\|(?:channel|im_start|im_end)/i.test(answer) ||
+      /(?:^|\n)\s*(?:analysis|reasoning|thinking|internal (?:analysis|plan)|plan)\s*:/i.test(answer) ||
+      /^(?:let me (?:think|analy[sz]e|plan)|let's think|the user (?:asks|wants)|(?:we|I) (?:need to|should|must|will) (?:analy[sz]e|query|retrieve|reason|think|plan|generate))/i.test(answer)
+    if (invalid) {
+      log('error', 'assistant.answer', 'invalid_plain_text', { characters: answer.length })
+      log('debug', 'assistant.answer', 'rejected_content', { answer })
+      throw new AssistantError('NVIDIA returned an invalid final answer; no answer text was displayed. See server diagnostics.', 'INVALID_ANSWER')
     }
-    let text: unknown
-    try { text = JSON.parse(`"${this.raw.slice(start, end)}"`) } catch { return }
-    if (typeof text === 'string') this.publish(text)
-  }
-  finish(raw: string): z.infer<typeof answerSchema> {
-    let value: unknown
-    try { value = JSON.parse(raw) } catch { throw new AssistantError('NVIDIA returned an incomplete answer format. Please try again.') }
-    const parsed = answerSchema.safeParse(value)
-    if (!parsed.success) throw new AssistantError('NVIDIA returned an incomplete answer format. Please try again.')
-    this.publish(parsed.data.answer)
-    return parsed.data
-  }
-  private publish(text: string): void {
-    if (!text.startsWith(this.sent)) throw new AssistantError('The streamed answer changed unexpectedly. Please retry.')
-    const delta = text.slice(this.sent.length)
-    if (delta) this.emit({ type: 'text_delta', text: delta })
-    this.sent = text
+    log('debug', 'assistant.answer', 'validated', { answer })
+    this.emit({ type: 'text_delta', text: answer })
+    return answer
   }
 }

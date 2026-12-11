@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { AssistantEvent, ChatMessage, Conversation } from '../../shared/assistant'
 import { streamAssistant } from './api'
-import { loadConversations, newConversation, persistConversations, type SavedConversations } from './history'
+import { activeConversations, loadConversations, newConversation, persistConversations, type SavedConversations } from './history'
 
 type Store = Record<string, SavedConversations>
 interface Running { eventId: string; conversationId: string; messageId: string; controller: AbortController }
 export function useAssistant(eventId: string, selectedId: string | null) {
-  const [store, setStore] = useState<Store>({})
+  const [store, setStore] = useState<Store>(() => ({ ...activeConversations }))
   const [running, setRunning] = useState<Running | null>(null)
   const [status, setStatus] = useState('')
   const [storageError, setStorageError] = useState('')
   const pending = useRef<Running | null>(null)
   const latest = useRef(store)
   latest.current = store
+  useLayoutEffect(() => {
+    for (const [id, saved] of Object.entries(store)) activeConversations[id] = saved
+  }, [store])
   const update = useCallback((eventKey: string, conversationId: string, change: (conversation: Conversation) => Conversation): void => {
     setStore((previous) => {
       const saved = previous[eventKey]
@@ -33,12 +36,13 @@ export function useAssistant(eventId: string, selectedId: string | null) {
     if (!eventId) return
     if (latest.current[eventId]) return
     let saved: SavedConversations
-    try { saved = loadConversations(eventId) }
+    try { saved = activeConversations[eventId] ?? loadConversations(eventId) }
     catch {
       const conversation = newConversation(eventId)
       saved = { activeId: conversation.id, conversations: [conversation] }
       setStorageError('Saved conversations could not be read. This conversation is kept in memory until local storage is available.')
     }
+    activeConversations[eventId] = saved
     setStore((previous) => previous[eventId] ? previous : { ...previous, [eventId]: saved })
   }, [eventId, stop])
   useEffect(() => () => pending.current?.controller.abort(), [])
@@ -59,7 +63,7 @@ export function useAssistant(eventId: string, selectedId: string | null) {
   const createConversation = (): void => {
     stop()
     const next = newConversation(eventId)
-    setStore((previous) => ({ ...previous, [eventId]: { activeId: next.id, conversations: [next, ...(previous[eventId]?.conversations ?? [])].slice(0, 10) } }))
+    setStore((previous) => ({ ...previous, [eventId]: { activeId: next.id, conversations: [next, ...(previous[eventId]?.conversations ?? []).filter((item) => item.messages.length).slice(0, 10)] } }))
   }
   const openConversation = (id: string): void => {
     stop()
@@ -95,6 +99,6 @@ export function useAssistant(eventId: string, selectedId: string | null) {
       if (pending.current === task) { pending.current = null; setRunning(null); setStatus('') }
     }
   }
-  return { conversation, conversations: saved?.conversations ?? [], setDraft, createConversation, openConversation, send, stop, busy: !!running, status, storageError }
+  return { conversation, conversations: saved?.conversations.filter((item) => item.messages.length) ?? [], setDraft, createConversation, openConversation, send, stop, busy: !!running, status, storageError }
 }
 export type AssistantState = ReturnType<typeof useAssistant>

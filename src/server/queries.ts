@@ -1,6 +1,7 @@
 import type { Connection, ParamValue } from '@relate/relate'
 import { DATASET, MODEL } from '../../data/seed.ts'
 import type { QueryTrace } from '../shared/schema.ts'
+import { log, registerDiagnosticNames } from './diagnostics.ts'
 
 const scope = 'dataset: $dataset, model: $model, eventId: $eventId'
 export const queries = {
@@ -24,9 +25,17 @@ export class QuerySession {
   constructor(connection: Connection) { this.connection = connection }
   run(name: string, cypher: string, parameters: Record<string, ParamValue> = {}): Record<string, unknown>[] {
     const bound = { dataset: DATASET, model: MODEL, ...parameters }
-    const result = this.connection.query(cypher, bound)
-    const rows = result.rows
-    this.traces.push({ name, cypher, parameters: bound, rows: rows.slice(0, 30), elapsedMs: result.consume().elapsedMs, rowCount: rows.length, truncated: rows.length > 30 })
-    return rows
+    const started = performance.now()
+    try {
+      const result = this.connection.query(cypher, bound)
+      const rows = result.rows
+      registerDiagnosticNames(rows)
+      this.traces.push({ name, cypher, parameters: bound, rows: rows.slice(0, 30), elapsedMs: result.consume().elapsedMs, rowCount: rows.length, truncated: rows.length > 30 })
+      log('debug', 'database.query', 'completed', { name, cypher, parameters: bound, rowCount: rows.length, durationMs: performance.now() - started })
+      return rows
+    } catch (error) {
+      log('error', 'database.query', 'failed', { name, cypher, parameters: bound, error, durationMs: performance.now() - started })
+      throw error
+    }
   }
 }

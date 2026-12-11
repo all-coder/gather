@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-labelledby="title">
+  <title id="title">Gather icon</title>
+  <g stroke="#FF7900" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="64" cy="64" r="56"/>
+    <path d="M55 36 36 55 M73 36 92 55 M92 73 73 92 M55 92 36 73"/>
+    <circle cx="64" cy="25" r="12"/>
+    <circle cx="103" cy="64" r="12"/>
+    <circle cx="64" cy="103" r="12"/>
+    <circle cx="25" cy="64" r="12"/>
+  </g>
+</svg>

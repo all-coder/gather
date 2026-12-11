@@ -126,11 +126,36 @@
 .assistant-history button > span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .assistant-history button > small { font-size: 10px; color: var(--text-secondary); }
 .assistant-history button:hover, .assistant-history button[aria-current='true'] { background: var(--accent-subtle); color: var(--accent-text); }
-.assistant-conversation { flex: 1; min-height: 0; overflow-y: auto; padding: 20px; overscroll-behavior: contain; }
-.assistant-message { margin-bottom: 18px; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.assistant-conversation { flex: 1; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 20px; overscroll-behavior: contain; }
+.assistant-message { min-width: 0; max-width: 100%; margin-bottom: 18px; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
 .assistant-message > p { white-space: pre-wrap; }
 .assistant-message-user { padding: 10px 12px; border-radius: 8px; background: var(--surface-secondary); }
 .assistant-message .suggested-prompts { margin-top: 12px; }
+.assistant-markdown { min-width: 0; max-width: 100%; color: var(--text-primary); white-space: normal; overflow-wrap: anywhere; }
+.assistant-markdown :is(p, ul, ol, blockquote, pre), .assistant-markdown-table { margin: 0 0 .75em; }
+.assistant-markdown :is(h1, h2, h3, h4, h5, h6) { margin: 1em 0 .4em; font-size: 13px; font-weight: 600; line-height: 1.4; letter-spacing: normal; }
+.assistant-markdown h1 { font-size: 17px; }
+.assistant-markdown h2 { font-size: 15px; }
+.assistant-markdown h3 { font-size: 14px; }
+.assistant-markdown strong { font-weight: 600; }
+.assistant-markdown em { font-style: italic; }
+.assistant-markdown ul { list-style-type: disc; padding-inline-start: 1.4em; }
+.assistant-markdown ol { list-style-type: decimal; padding-inline-start: 1.4em; }
+.assistant-markdown li + li { margin-top: .3em; }
+.assistant-markdown li > :is(p, ul, ol) { margin-block: .3em; }
+.assistant-markdown blockquote { padding-inline-start: 10px; border-inline-start: 3px solid var(--border); color: var(--text-secondary); }
+.assistant-markdown blockquote > :last-child { margin-bottom: 0; }
+.assistant-markdown a { color: var(--accent-text); text-decoration: underline; text-underline-offset: 2px; }
+.assistant-markdown code { padding: .1em .3em; border-radius: 4px; background: var(--surface-secondary); font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .92em; white-space: pre-wrap; }
+.assistant-markdown pre { max-width: 100%; padding: 10px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-secondary); font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; white-space: pre; overflow-wrap: normal; word-break: normal; tab-size: 2; overscroll-behavior: contain; }
+.assistant-markdown pre code { padding: 0; border-radius: 0; background: transparent; font: inherit; white-space: inherit; }
+.assistant-markdown-table { max-width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.assistant-markdown table { width: 100%; border-collapse: collapse; font-size: 12px; line-height: 1.5; }
+.assistant-markdown :is(th, td) { min-width: 6rem; padding: 6px 8px; border: 1px solid var(--border); vertical-align: top; }
+.assistant-markdown th { background: var(--surface-secondary); font-weight: 600; }
+.assistant-markdown hr { margin-block: 1em; border: 0; border-top: 1px solid var(--border); }
+.assistant-markdown > :first-child { margin-top: 0; }
+.assistant-markdown > :last-child { margin-bottom: 0; }
 .assistant-progress { font-size: 11px; color: var(--text-secondary); }
 .assistant-sidebar .assistant-query > summary { flex-wrap: wrap; padding: 9px; gap: 5px; }
 .assistant-sidebar .assistant-query > summary > strong { flex-basis: 58%; }

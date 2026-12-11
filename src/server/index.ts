@@ -1,15 +1,24 @@
 import { createServer } from 'node:http'
-import { readConfig } from './config.ts'
+import { readConfig, readNvidiaConfig } from './config.ts'
 import { GatherDatabase } from './database.ts'
 import { createHandler } from './http.ts'
+import { log } from './diagnostics.ts'
 
-const config = readConfig(process.argv.includes('--dev'))
+log('info', 'server', 'startup', { logLevel: process.env.GATHER_LOG_LEVEL ?? 'info' })
+const config = (() => {
+  try { return readConfig(process.argv.includes('--dev')) }
+  catch (error) { log('error', 'server.config', 'invalid', { error }); throw new Error('Gather server configuration is invalid. See sanitized server diagnostics.') }
+})()
+log('info', 'server.config', 'validated', { ...config })
+try {
+  const { model, baseURL } = readNvidiaConfig()
+  log('info', 'assistant.config', 'validated', { model, baseURL, maxTokens: 16384, thinking: false, maxCalls: 3, requestsPerMinute: 35, sdkRetries: 0, queueTimeoutMs: 60_000, initialTimeoutMs: 45_000, inactivityTimeoutMs: 30_000, inferenceTimeoutMs: 120_000, turnTimeoutMs: 300_000 })
+} catch (error) { log('error', 'assistant.config', 'invalid', { error }) }
 const database = new GatherDatabase(config.databasePath)
 try {
   database.initialize()
-  console.info(`Gather RelateDB: ${config.databasePath}`)
 } catch (error) {
-  console.error('Gather RelateDB initialization failed; API requests will return HTTP 503:', error)
+  log('error', 'server', 'database_unavailable', { error, status: 503 })
 }
 
 const handler = createHandler(database, config)
@@ -22,6 +31,7 @@ let stopping = false
 function shutdown(code: number): void {
   if (stopping) return
   stopping = true
+  log('info', 'server', 'shutdown', { code })
   process.exitCode = code
   const timer = setTimeout(() => { server.closeAllConnections() }, 5000)
   timer.unref()
@@ -30,7 +40,7 @@ function shutdown(code: number): void {
     try {
       database.close()
     } catch (error) {
-      console.error('Gather database shutdown failed:', error)
+      log('error', 'server', 'database_shutdown_failed', { error })
       process.exitCode = 1
     }
   })
@@ -39,9 +49,9 @@ function shutdown(code: number): void {
 process.on('SIGINT', () => shutdown(0))
 process.on('SIGTERM', () => shutdown(0))
 server.on('error', (error) => {
-  console.error('Gather HTTP server failed:', error)
+  log('error', 'server', 'http_failed', { error })
   shutdown(1)
 })
 server.listen(config.port, config.host, () => {
-  console.info(`Gather ${config.development ? 'API' : 'application'} listening on ${config.host}:${config.port}`)
+  log('info', 'server', 'listening', { host: config.host, port: config.port, development: config.development })
 })

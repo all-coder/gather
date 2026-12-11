@@ -13,6 +13,8 @@ import { assistantResult, inferenceValue } from './assistant/context.ts'
 import { AssistantError, type GeneratedQuery } from './assistant/types.ts'
 import { DATASET, MODEL } from '../../data/seed.ts'
 import type { ParamValue } from '@relate/relate'
+import { log, registerDiagnosticNames } from './diagnostics.ts'
+import { classifyRead } from './assistant/store.ts'
 
 const loadNative = createRequire(import.meta.url)
 export class DatabaseUnavailableError extends Error {}
@@ -35,6 +37,7 @@ export class GatherDatabase {
     if (this.connection) return
     if (this.attempted) throw new DatabaseUnavailableError('RelateDB initialization previously failed')
     this.attempted = true
+    log('info', 'database', 'initialization_started', { path: this.path, seed: !!options.seed })
     try {
       const { Database: NativeDatabase } = loadNative('@relate/relate') as typeof import('@relate/relate')
       if (!options.seed && (!existsSync(this.path) || !readdirSync(this.path).length)) throw new Error('The configured database directory is absent or empty. Restore the existing store before starting Gather.')
@@ -45,8 +48,10 @@ export class GatherDatabase {
         seedDatabase(this.connection, loadSeedData())
         this.database.checkpoint()
       }
+      log('info', 'database', 'initialized', { path: this.path })
     } catch (error) {
-      try { this.close() } catch (closeError) { console.error('RelateDB cleanup failed:', closeError) }
+      log('error', 'database', 'initialization_failed', { error })
+      try { this.close() } catch (closeError) { log('error', 'database', 'cleanup_failed', { error: closeError }) }
       throw new DatabaseUnavailableError('RelateDB could not initialize', { cause: error })
     }
   }
@@ -55,21 +60,40 @@ export class GatherDatabase {
     if (!this.connection) throw new DatabaseUnavailableError('Database connection is unavailable')
     return new QuerySession(this.connection)
   }
-  private assistantRead(purpose: string, cypher: string, parameters: Record<string, ParamValue>, limit: number): { rows: Record<string, unknown>[]; trace: AssistantQuery } {
+  private assistantRead(purpose: string, cypher: string, parameters: Record<string, ParamValue>, limit: number, reader?: Connection): { rows: Record<string, unknown>[]; trace: AssistantQuery } {
     this.initialize()
-    if (!this.connection) throw new DatabaseUnavailableError('Database connection is unavailable')
-    try { this.connection.query(`EXPLAIN ${cypher}`, parameters).consume() }
-    catch { throw new AssistantError('RelateDB could not validate this read with EXPLAIN; it was not executed. Check native compatibility and query syntax.') }
-    const start = performance.now()
-    const result = this.connection.query(cypher, parameters)
-    const rows = result.rows
-    result.consume()
-    const durationMs = performance.now() - start
-    return { rows, trace: {
-      id: randomUUID(), purpose, query: cypher, parameters: inferenceValue(parameters) as Record<string, unknown>,
-      rowCount: rows.length, durationMs, results: rows.slice(0, 20).map(assistantResult),
-      limited: rows.length >= limit, previewTruncated: rows.length > 20
-    } }
+    const connection = reader ?? this.database?.connect()
+    if (!connection) throw new DatabaseUnavailableError('Database connection is unavailable')
+    try {
+      connection.setStatementTimeout(5000)
+      log('debug', 'assistant.database', 'query_validation_started', { purpose, cypher, parameters })
+      try { classifyRead(connection, cypher, parameters) }
+      catch (error) {
+        log('error', 'assistant.database', 'explain_rejected', { purpose, cypher, parameters, error })
+        throw new AssistantError('RelateDB rejected the query during native validation; it was not executed. Correct the query using the schema and native diagnostic.', 'QUERY_EXPLAIN', { cause: error })
+      }
+      const start = performance.now()
+      let rows: Record<string, unknown>[]
+      try {
+        const result = connection.query(cypher, parameters)
+        rows = result.rows
+        result.consume()
+      } catch (error) {
+        log('error', 'assistant.database', 'query_failed', { purpose, cypher, parameters, error, durationMs: performance.now() - start })
+        throw new AssistantError('RelateDB could not execute the read. See server diagnostics; this does not establish that information is missing.', 'QUERY_EXECUTION', { cause: error })
+      }
+      const durationMs = performance.now() - start
+      const limited = reader ? rows.length > limit : rows.length >= limit
+      if (reader) rows = rows.slice(0, limit)
+      registerDiagnosticNames(rows)
+      log('info', 'assistant.database', 'query_completed', { purpose, rowCount: rows.length, durationMs, limitReached: limited })
+      log('debug', 'assistant.database', 'query_results', { cypher, parameters, rows })
+      return { rows, trace: {
+        id: randomUUID(), purpose, query: cypher, parameters: inferenceValue(parameters) as Record<string, unknown>,
+        rowCount: rows.length, durationMs, results: rows.slice(0, 20).map((row) => assistantResult(row)),
+        limited, previewTruncated: rows.length > 20
+      } }
+    } finally { if (!reader) connection.close() }
   }
   assistantContext(eventId: string): { event: EventRecord; nodes: PlanNode[]; complete: boolean; traces: AssistantQuery[] } {
     const parameters = { dataset: DATASET, model: MODEL, eventId }
@@ -97,9 +121,10 @@ export class GatherDatabase {
     if (new Set(relationships.map((edge) => edge.id)).size !== relationships.length) throw new ValidationError('Stored relationship identifiers are ambiguous')
     return { relationships, complete: read.rows.length <= 1200, trace: read.trace }
   }
-  runAssistantQuery(eventId: string, query: GeneratedQuery): AssistantQuery {
+  runAssistantQuery(eventId: string, query: GeneratedQuery, reader: Connection): { trace: AssistantQuery; results: Record<string, unknown>[] } {
     const safe = validateReadQuery(query, eventId)
-    return this.assistantRead(safe.purpose, safe.cypher, safe.parameters, safe.limit).trace
+    const read = this.assistantRead(safe.purpose, safe.cypher, safe.parameters, safe.limit, reader)
+    return { trace: read.trace, results: read.rows.map((row) => assistantResult(row, 6000)) }
   }
   getSnapshot(eventId?: string, session = this.session()): Snapshot {
     const events = session.run('Workspace events', queries.events, { kind: 'Event' }).map((row) => eventSchema.parse(payload(row)))
