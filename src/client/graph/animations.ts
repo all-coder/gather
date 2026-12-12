@@ -40,6 +40,7 @@ export class GraphAnimations {
     this.layout?.stop(); this.layout = null
     cy.elements().stop(true); cy.elements().removeStyle('opacity')
     const preserveViewport = this.input?.key === input.key && this.input.revision !== input.revision
+    const existingNodeIds = new Set(cy.nodes().map((node) => node.id()))
     this.input = input
     const switching = this.activeKey !== input.key
     const saved = this.cache.get(input.key)
@@ -79,7 +80,7 @@ export class GraphAnimations {
       if (switching && !saved) {
         this.layout = cy.layout(planningLayout())
         this.layout.run()
-      } else placeChangedNodes(cy, changedNodes, input.rootId)
+      } else placeChangedNodes(cy, preserveViewport ? new Set([...changedNodes].filter((id) => !existingNodeIds.has(id))) : changedNodes, input.rootId)
       this.activeKey = input.key
       if (switching && saved) {
         cy.zoom(saved.zoom)

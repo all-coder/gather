@@ -151,7 +151,7 @@ export function executeTool(ctx: ToolContext, input: unknown): unknown {
       const targets = allNodes(ctx.data).filter((node) => ['Activity','Task'].includes(node.kind) && (title.includes(node.name.toLowerCase()) || title.includes(node.name.split(':')[0].toLowerCase())))
       const target = targets.length === 1 ? targets[0] : undefined
       const replacingManager = allNodes(ctx.data).some((node) => node.kind === 'Person' && node.personType === 'manager' && ctx.state.assumedUnavailableIds?.includes(node.id))
-      const requiredRole = /volunteer/.test(title) ? 'volunteer' : /manager/.test(title) || /replacement/.test(title) && replacingManager ? 'manager' : undefined
+      const requiredRole = /manager/.test(title) || /replacement/.test(title) && replacingManager ? 'manager' : /volunteer/.test(title) ? 'volunteer' : undefined
       let filteredChoices = 0
       if (tool.output.type === 'selection') for (const option of [...tool.output.options]) {
         if (option.entityId && allNodes(ctx.data).some((node) => node.id === option.entityId)) option.value = option.entityId

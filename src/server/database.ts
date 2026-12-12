@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { createRequire } from 'node:module'
 import { randomUUID } from 'node:crypto'
@@ -43,7 +43,7 @@ export class GatherDatabase {
     log('info', 'database', 'initialization_started', { path: this.path, seed: !!options.seed })
     try {
       const { Database: NativeDatabase } = loadNative('@relate/relate') as typeof import('@relate/relate')
-      if (!options.seed && (!existsSync(this.path) || !readdirSync(this.path).length)) throw new Error('The configured database directory is absent or empty. Restore the existing store before starting Gather.')
+      if (!options.seed && (!existsSync(this.path) || !statSync(this.path).isFile() || !statSync(this.path).size)) throw new Error('The configured single-file database is absent or empty. Restore the existing store before starting Gather.')
       if (options.seed) mkdirSync(dirname(this.path), { recursive: true })
       this.database = NativeDatabase.open(this.path)
       this.connection = this.database.connect()
@@ -65,38 +65,36 @@ export class GatherDatabase {
   }
   private assistantRead(purpose: string, cypher: string, parameters: Record<string, ParamValue>, limit: number, reader?: Connection): { rows: Record<string, unknown>[]; trace: AssistantQuery } {
     this.initialize()
-    const connection = reader ?? this.database?.connect()
+    const connection = reader ?? this.connection
     if (!connection) throw new DatabaseUnavailableError('Database connection is unavailable')
+    connection.setStatementTimeout(5000)
+    log('debug', 'assistant.database', 'query_validation_started', { purpose, cypher, parameters })
+    try { classifyRead(connection, cypher, parameters) }
+    catch (error) {
+      log('error', 'assistant.database', 'explain_rejected', { purpose, cypher, parameters, error })
+      throw new AssistantError('RelateDB rejected the query during native validation; it was not executed. Correct the query using the schema and native diagnostic.', 'QUERY_EXPLAIN', { cause: error })
+    }
+    const start = performance.now()
+    let rows: Record<string, unknown>[]
     try {
-      connection.setStatementTimeout(5000)
-      log('debug', 'assistant.database', 'query_validation_started', { purpose, cypher, parameters })
-      try { classifyRead(connection, cypher, parameters) }
-      catch (error) {
-        log('error', 'assistant.database', 'explain_rejected', { purpose, cypher, parameters, error })
-        throw new AssistantError('RelateDB rejected the query during native validation; it was not executed. Correct the query using the schema and native diagnostic.', 'QUERY_EXPLAIN', { cause: error })
-      }
-      const start = performance.now()
-      let rows: Record<string, unknown>[]
-      try {
-        const result = connection.query(cypher, parameters)
-        rows = result.rows
-        result.consume()
-      } catch (error) {
-        log('error', 'assistant.database', 'query_failed', { purpose, cypher, parameters, error, durationMs: performance.now() - start })
-        throw new AssistantError('RelateDB could not execute the read. See server diagnostics; this does not establish that information is missing.', 'QUERY_EXECUTION', { cause: error })
-      }
-      const durationMs = performance.now() - start
-      const limited = reader ? rows.length > limit : rows.length >= limit
-      if (reader) rows = rows.slice(0, limit)
-      registerDiagnosticNames(rows)
-      log('info', 'assistant.database', 'query_completed', { purpose, rowCount: rows.length, durationMs, limitReached: limited })
-      log('debug', 'assistant.database', 'query_results', { cypher, parameters, rows })
-      return { rows, trace: {
-        id: randomUUID(), purpose, query: cypher, parameters: inferenceValue(parameters) as Record<string, unknown>,
-        rowCount: rows.length, durationMs, results: rows.slice(0, 20).map((row) => assistantResult(row)),
-        limited, previewTruncated: rows.length > 20
-      } }
-    } finally { if (!reader) connection.close() }
+      const result = connection.query(cypher, parameters)
+      rows = result.rows
+      result.consume()
+    } catch (error) {
+      log('error', 'assistant.database', 'query_failed', { purpose, cypher, parameters, error, durationMs: performance.now() - start })
+      throw new AssistantError('RelateDB could not execute the read. See server diagnostics; this does not establish that information is missing.', 'QUERY_EXECUTION', { cause: error })
+    }
+    const durationMs = performance.now() - start
+    const limited = reader ? rows.length > limit : rows.length >= limit
+    if (reader) rows = rows.slice(0, limit)
+    registerDiagnosticNames(rows)
+    log('info', 'assistant.database', 'query_completed', { purpose, rowCount: rows.length, durationMs, limitReached: limited })
+    log('debug', 'assistant.database', 'query_results', { cypher, parameters, rows })
+    return { rows, trace: {
+      id: randomUUID(), purpose, query: cypher, parameters: inferenceValue(parameters) as Record<string, unknown>,
+      rowCount: rows.length, durationMs, results: rows.slice(0, 20).map((row) => assistantResult(row)),
+      limited, previewTruncated: rows.length > 20
+    } }
   }
   assistantContext(eventId: string): { event: EventRecord; nodes: PlanNode[]; complete: boolean; traces: AssistantQuery[] } {
     const parameters = { dataset: DATASET, model: MODEL, eventId }

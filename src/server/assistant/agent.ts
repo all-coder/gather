@@ -187,6 +187,9 @@ export async function runAssistant(database: GatherDatabase, eventId: string, re
     }
     signal.throwIfAborted()
     if (!plan) throw new AssistantError(`Query planning failed after its bounded correction. No answer was inferred from missing evidence. ${correction.slice(0,1500)}`, 'PLAN_FAILED')
+    // A submitted decision continues the retained operation even when its short
+    // label looks like an information request to the planning model.
+    if (request.interaction?.action === 'submit') plan.responseMode = 'operation'
     let deterministicAnalysis: unknown = null
     if (plan && plan.analysis.mode !== 'none') {
       emit({ type: 'status', message: 'Checking timings and recorded availability…' })
@@ -253,7 +256,7 @@ The tools array contains the documented tool contracts, at most 12 calls. For ac
         for (const input of decoded.deferred) log('info', 'assistant.response', 'decision_deferred', { input, reason: 'Only the immediate decision is presented; later decisions are regenerated from retained selections.' })
         let contentFailure = decoded.contentFailure
         if (!decoded.message.trim() && !decoded.tools.length) contentFailure ||= 'Return conversational content or a valid immediate tool component.'
-        if (!state.completed.length && /\b(?:I've|I have|we have|successfully) (?:created|updated|reassigned|assigned|committed)/i.test(decoded.message)) contentFailure = 'No changes have committed. Describe selected or proposed changes as awaiting confirmation.'
+        if (!information && /\b(?:(?:I've|I have|we have|successfully) (?:created|updated|reassigned|assigned|committed)|(?:has|have|is|are) (?:now |been )?(?:reassigned|assigned|updated|transferred|committed))/i.test(decoded.message)) contentFailure = 'This inference turn has not committed changes. Describe selected or proposed changes as awaiting explicit confirmation.'
         if (!contentFailure) savedAnswer = decoded.message
         else { savedAnswer = ''; log('warn', 'assistant.response', 'content_rejected', { diagnostic: contentFailure, message: decoded.message }) }
         let readTools = 0
@@ -281,11 +284,13 @@ The tools array contains the documented tool contracts, at most 12 calls. For ac
         if (!failure && plan.responseMode === 'interactive' && !reviewRetrievedData && ![...state.outputs.values()].some((output) => output.status === 'pending' && ['input','selection','confirmation'].includes(output.type))) {
           // A prose-only operational question is still usable. Present its first
           // question as one text input; subsequent decisions follow retained state.
-          const question = decoded.message.match(/(?:^|[.!?\n])\s*([^.!?\n]*\?)/)?.[1]?.replace(/^[\s\d.*#)-]+/, '').trim().slice(0,240) || 'What essential information should we use for the next decision?'
-          executeTool(toolContext, { tool: 'request_input', output: { type: 'input', id: randomUUID(), title: question, status: 'pending', fields: [{ key: 'response', label: 'Your answer', kind: 'text', required: true }] } })
-          log('info', 'assistant.response', 'prose_decision_presented', { question, deferredContent: decoded.message })
-          savedAnswer = question
+          const question = decoded.message.match(/(?:^|[.!?\n])\s*([^.!?\n]*\?)/)?.[1]?.replace(/^[\s\d.*#)-]+/, '').trim().slice(0,240)
+          if (question && !contentFailure) {
+            executeTool(toolContext, { tool: 'request_input', output: { type: 'input', id: randomUUID(), title: question, status: 'pending', fields: [{ key: 'response', label: 'Your answer', kind: 'text', required: true }] } })
+            savedAnswer = question
+          } else failure += 'No actionable decision or proposal exists. Call propose_changes for the decided scope, or request_input for an essential missing decision. '
         }
+        if (!failure && request.interaction?.action === 'submit' && !reviewRetrievedData && state.outputs.size === outputsBefore) failure += 'A retained selection is not a database change. Generate its validated propose_changes confirmation, or request essential missing input. Leave undecided responsibilities pending. '
         const pending = [...state.operations.values()].some((operation) => operation.status === 'pending')
         if (!information && !pending && /\bproposal\s+(?:is\s+)?ready|\bready for (?:your )?confirmation|\breply\s+[*"\\]*confirm\b/i.test(savedAnswer)) {
           savedAnswer = ''

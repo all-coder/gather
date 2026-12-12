@@ -1,4 +1,5 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, openSync, closeSync, realpathSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync, openSync, closeSync, realpathSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve, isAbsolute } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
@@ -27,7 +28,8 @@ function digest(path: string): string {
       else { hash.update(file.slice(path.length)); hash.update(readFileSync(file)) }
     }
   }
-  visit(path)
+  if (statSync(path).isFile()) hash.update(readFileSync(path))
+  else visit(path)
   return hash.digest('hex')
 }
 
@@ -65,10 +67,11 @@ function copyOriginalClosed(source: string, original: string, proof: string): vo
   const staged = `${original}.staging-${randomUUID()}`
   try {
     mkdirSync(staged, { mode: 0o700 })
-    cpSync(source, join(staged, 'store'), { recursive: true, force: false, errorOnExist: true })
-    const checksum = digest(join(staged, 'store'))
-    validateClosedCopy(join(staged, 'store'))
-    if (checksum !== digest(join(staged, 'store'))) throw new Error('The closed backup changed during validation')
+    const stored = join(staged, statSync(source).isFile() ? 'store.rl' : 'store')
+    cpSync(source, stored, { recursive: true, force: false, errorOnExist: true })
+    const checksum = digest(stored)
+    validateClosedCopy(stored)
+    if (checksum !== digest(stored)) throw new Error('The closed backup changed during validation')
     writeFileSync(join(staged, 'BASELINE.json'), JSON.stringify({ version: 1, dataset: DATASET, model: MODEL, proof, digest: checksum }), { flag: 'wx', mode: 0o400 })
     renameSync(staged, original)
     log('info', 'database.lifecycle', 'original_created', { original, proof })
@@ -80,10 +83,10 @@ export async function createConfirmedOriginal(databasePath: string, sourcePath: 
   if (!isAbsolute(databasePath) || !isAbsolute(sourcePath)) throw new Error('Use absolute database and original-source paths')
   const path = resolve(databasePath), source = resolve(sourcePath), original = `${path}.original`
   if (path.split('/').some((part) => part.endsWith('.original')) || existsSync(path) && realpathSync(path) !== path) throw new Error('The persistent target cannot be an original backup or a symbolic-link alias')
-  if (source === original || source.startsWith(`${original}/`) || !existsSync(join(source, 'manifest.json'))) throw new Error('The original source must be an existing closed RelateDB directory, outside the protected original')
+  if (source === original || source.startsWith(`${original}/`) || (!existsSync(source) || !(statSync(source).isFile() && source.endsWith('.rl') || existsSync(join(source, 'manifest.json'))))) throw new Error('The original source must be an existing closed RelateDB store, outside the protected original')
   const release = await lock(`${path}.session-lock`)
   try {
-    const releaseWriter = await lock(join(source, '.relate.writer'))
+    const releaseWriter = await lock(statSync(source).isFile() ? source : join(source, '.relate.writer'))
     try { copyOriginalClosed(source, original, 'Operator explicitly confirmed this closed source is the intended pristine baseline') }
     finally { await releaseWriter() }
   } finally { await release() }
@@ -100,41 +103,48 @@ export async function prepareStore(path: string): Promise<{ activePath: string; 
   try {
     // A crash between the two renames leaves the old store recoverable.
     if (!existsSync(path) && existsSync(old)) renameSync(old, path)
-    if (!existsSync(path) || !readdirSync(path).length) throw new Error('The persistent store is absent or empty. Restore the existing store; startup never seeds data.')
+    if (!existsSync(path) || !statSync(path).isFile() || !statSync(path).size) throw new Error('The persistent store is absent or empty. Restore the existing store; startup never seeds data.')
     if (existsSync(sessions)) rmSync(sessions, { recursive: true })
     mkdirSync(sessions, { recursive: true, mode: 0o700 })
-    const releaseWriter = await lock(join(path, '.relate.writer'))
+    if (!existsSync(original)) {
+      // A modified or unfamiliar dataset cannot silently become pristine.
+      const { Database } = native('@relate/relate') as typeof import('@relate/relate')
+      const baselineDigest = digest(path)
+      const db = Database.open(path, { readOnly: true })
+      const connection = db.connect()
+      let baseline = false
+      try {
+        const scope = { dataset: DATASET, model: MODEL }
+        const nodes = connection.query('MATCH (n:GatherPlan {dataset:$dataset, model:$model}) RETURN n.payload AS payload', scope).rows.map((row) => JSON.parse(String(row.payload)))
+        const edges = connection.query('MATCH ()-[r {dataset:$dataset, model:$model}]->() RETURN r.payload AS payload', scope).rows.map((row) => JSON.parse(String(row.payload)))
+        const totalNodes = connection.query('MATCH (n) RETURN count(n) AS total').rows[0]?.total
+        const totalEdges = connection.query('MATCH ()-[r]->() RETURN count(r) AS total').rows[0]?.total
+        const seed = loadSeedData()
+        baseline = totalNodes === nodes.length && totalEdges === edges.length && canonical(nodes) === canonical([...seed.events, ...seed.nodes]) && canonical(edges) === canonical(seed.relationships)
+      } finally { connection.close(); db.close() }
+      if (baseline) {
+        const releaseBaseline = await lock(path)
+        try {
+          if (baselineDigest !== digest(path)) throw new Error('Store changed during baseline verification')
+          copyOriginalClosed(path, original, 'The complete closed store exactly matches the bundled baseline')
+        } finally { await releaseBaseline() }
+      } else log('warn', 'database.lifecycle', 'baseline_unconfirmed', { message: 'The complete store cannot be established as the bundled baseline (modified or additional historical records may exist). No original backup was created. LOAD_BACKUP requires a verified original.' })
+    }
+    const releaseWriter = await lock(path)
     let releaseRestored: (() => Promise<void>) | undefined
     try {
-      if (!existsSync(original)) {
-        // A modified or unfamiliar dataset cannot silently become pristine.
-        const { Database } = native('@relate/relate') as typeof import('@relate/relate')
-        const db = Database.open(path, { readOnly: true })
-        const connection = db.connect()
-        let baseline = false
-        try {
-          const scope = { dataset: DATASET, model: MODEL }
-          const nodes = connection.query('MATCH (n:GatherPlan {dataset:$dataset, model:$model}) RETURN n.payload AS payload', scope).rows.map((row) => JSON.parse(String(row.payload)))
-          const edges = connection.query('MATCH ()-[r {dataset:$dataset, model:$model}]->() RETURN r.payload AS payload', scope).rows.map((row) => JSON.parse(String(row.payload)))
-          const totalNodes = connection.query('MATCH (n) RETURN count(n) AS total').rows[0]?.total
-          const totalEdges = connection.query('MATCH ()-[r]->() RETURN count(r) AS total').rows[0]?.total
-          const seed = loadSeedData()
-          baseline = totalNodes === nodes.length && totalEdges === edges.length && canonical(nodes) === canonical([...seed.events, ...seed.nodes]) && canonical(edges) === canonical(seed.relationships)
-        } finally { connection.close(); db.close() }
-        if (baseline) {
-          copyOriginalClosed(path, original, 'The complete closed store exactly matches the bundled baseline')
-        } else log('warn', 'database.lifecycle', 'baseline_unconfirmed', { message: 'The complete store cannot be established as the bundled baseline (modified or additional historical records may exist). No original backup was created. LOAD_BACKUP requires a verified original.' })
-      }
       if (restore) {
         if (!existsSync(join(original, 'BASELINE.json'))) throw new Error('LOAD_BACKUP requires an original backup with verified baseline provenance')
         const manifest = JSON.parse(readFileSync(join(original, 'BASELINE.json'), 'utf8')) as { digest: string }
-        if (digest(join(original, 'store')) !== manifest.digest) throw new Error('Original backup integrity check failed; restoration refused')
-        const staged = `${path}.restore-${randomUUID()}`
+        const originalStore = join(original, existsSync(join(original, 'store.rl')) ? 'store.rl' : 'store')
+        if (digest(originalStore) !== manifest.digest) throw new Error('Original backup integrity check failed; restoration refused')
+        const staged = `${path}.restore-${randomUUID()}.rl`
         try {
-          cpSync(join(original, 'store'), staged, { recursive: true, force: false, errorOnExist: true })
-          releaseRestored = await lock(join(staged, '.relate.writer'))
+          if (statSync(originalStore).isFile()) cpSync(originalStore, staged, { force: false, errorOnExist: true })
+          else execFileSync(join(process.env.HOME ?? '/home/node', '.local/bin/relate'), ['clone', originalStore, staged], { stdio: 'pipe' })
           validateClosedCopy(staged)
-          if (digest(staged) !== manifest.digest) throw new Error('Restored copy integrity check failed before activation')
+          if (statSync(originalStore).isFile() && digest(staged) !== manifest.digest) throw new Error('Restored copy integrity check failed before activation')
+          releaseRestored = await lock(staged)
           if (existsSync(old)) rmSync(old, { recursive: true })
           renameSync(path, old)
           try { renameSync(staged, path) } catch (error) { renameSync(old, path); throw error }
@@ -143,7 +153,7 @@ export async function prepareStore(path: string): Promise<{ activePath: string; 
         log('info', 'database.lifecycle', 'original_restored', { path })
       }
       if (!persist) {
-        session = join(sessions, randomUUID())
+        session = join(sessions, `${randomUUID()}.rl`)
         cpSync(path, session, { recursive: true, force: false, errorOnExist: true })
       }
     } finally { try { await releaseRestored?.() } finally { await releaseWriter() } }

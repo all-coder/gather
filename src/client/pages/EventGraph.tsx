@@ -15,7 +15,7 @@ import { getGraphView } from '../lib/api'
 import { useAssistantWidth } from '../assistant/useAssistantWidth'
 
 export function EventGraph(): React.JSX.Element {
-  const { snapshot, event, graphRevision, selectedId, selectNode, trail, expandNode, goToLevel, mode, openAssistant, openInspector, closePanels } = useWorkspace()
+  const { snapshot, event, assistant, graphRevision, selectedId, selectNode, trail, expandNode, goToLevel, mode, openAssistant, openInspector, closePanels } = useWorkspace()
   const assistantWidth = useAssistantWidth(mode === 'assistant')
   const nodes = useNodes()
   const path = trail.length ? trail : event ? [event.id] : []
@@ -53,6 +53,7 @@ export function EventGraph(): React.JSX.Element {
   const displayedKey = `${view?.nodes[0]?.eventId}/${view?.rootId}`
   const { ids: visibleIds, nodes: visibleNodes, relationships: visibleEdges } = useMemo(() => visibleGraph(view, filters[displayedKey]), [view, filters, displayedKey])
   const name = (id: string): string => event && id === event.id ? event.shortName : nodes.find((node) => node.id === id)?.name ?? id
+  const committedQueries = (assistant.conversation?.messages ?? []).flatMap((message) => message.queries.filter((query) => query.mode === 'write').map((query) => ({ name: `WRITE committed · ${query.purpose}`, cypher: query.query, parameters: query.parameters, rows: query.results, rowCount: query.rowCount, elapsedMs: query.durationMs, truncated: query.previewTruncated })))
   return <>
     <h1 className="sr-only">Event Graph</h1>
     <div className="workspace-toolbar">
@@ -73,6 +74,6 @@ export function EventGraph(): React.JSX.Element {
       </section>
       <div className="workspace-dock"><aside id="information-panel" className="workspace-panel information-panel" inert={mode !== 'inspection'} aria-hidden={mode !== 'inspection'}><div ref={informationScroll} className="panel-inner">{selected ? <NodeDetailPanel key={selected.id} node={selected} /> : event && <NodeDetailPanel key={event.id} node={event} />}</div></aside><aside id="assistant-panel" className="workspace-panel assistant-panel" inert={mode !== 'assistant'} aria-hidden={mode !== 'assistant'}><div className="panel-inner"><AssistantSidebar /></div></aside></div>
     </div>
-    <div className="graph-supplement"><details className="record-browser"><summary>Browse visible entities with keyboard controls ({currentView ? visibleNodes.length : 0})</summary><div className="record-grid">{currentView && visibleNodes.map((node) => <div className="record-button" key={node.id}><i className="entity-dot" style={{ background: category(node).color }} /><button className="quiet-link" onClick={() => selectNode(node.id)}><span><small>{node.kind}{node.kind === 'Activity' ? ` · ${interval(node)}` : ''}</small><strong>{node.name}</strong></span></button><Button variant="ghost" aria-label={`Explore ${node.name}`} onClick={() => expandNode(node.id)}><ArrowUpRight size={15} /></Button></div>)}</div></details><QueryInspector queries={[...(snapshot?.queries ?? []), ...(currentView?.queries ?? [])]} /></div>
+    <div className="graph-supplement"><details className="record-browser"><summary>Browse visible entities with keyboard controls ({currentView ? visibleNodes.length : 0})</summary><div className="record-grid">{currentView && visibleNodes.map((node) => <div className="record-button" key={node.id}><i className="entity-dot" style={{ background: category(node).color }} /><button className="quiet-link" onClick={() => selectNode(node.id)}><span><small>{node.kind}{node.kind === 'Activity' ? ` · ${interval(node)}` : ''}</small><strong>{node.name}</strong></span></button><Button variant="ghost" aria-label={`Explore ${node.name}`} onClick={() => expandNode(node.id)}><ArrowUpRight size={15} /></Button></div>)}</div></details><QueryInspector queries={[...committedQueries, ...(snapshot?.queries ?? []), ...(currentView?.queries ?? [])]} /></div>
   </>
 }

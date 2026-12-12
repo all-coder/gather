@@ -1,6 +1,6 @@
 import { existsSync, statSync, realpathSync } from 'node:fs'
-import { homedir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { isAbsolute, resolve } from 'node:path'
+import { projectRoot } from './assistant/context.ts'
 import { z } from 'zod'
 
 export function readNvidiaConfig() {
@@ -22,22 +22,17 @@ export function readConfig(development = false) {
     GATHER_DB_PATH: process.env.GATHER_DB_PATH || undefined,
     GATHER_PUBLIC_ORIGIN: process.env.GATHER_PUBLIC_ORIGIN || undefined
   })
-  const configuredPath = environment.GATHER_DB_PATH ?? '/data/gather-store'
+  const configuredPath = environment.GATHER_DB_PATH ?? resolve(projectRoot, 'data/gather.rl')
   if (!isAbsolute(configuredPath)) {
-    throw new Error('GATHER_DB_PATH must be an absolute database directory path')
+    throw new Error('GATHER_DB_PATH must be an absolute .rl database file path')
   }
   const databasePath = resolve(configuredPath)
   if (databasePath.split('/').some((part) => part.endsWith('.original')) || existsSync(databasePath) && realpathSync(databasePath) !== databasePath) throw new Error('GATHER_DB_PATH cannot refer to an original backup or a symbolic-link alias')
-  if (databasePath.endsWith('.rl') || databasePath === '/') {
-    throw new Error('GATHER_DB_PATH must be an absolute database directory path')
+  if (!databasePath.endsWith('.rl')) {
+    throw new Error('GATHER_DB_PATH must be an absolute .rl database file path')
   }
-  if (existsSync(databasePath) && !statSync(databasePath).isDirectory()) {
-    throw new Error('GATHER_DB_PATH must point to a directory, not a database file')
-  }
-  const legacyRoot = process.env.XDG_CONFIG_HOME || join(homedir(), '.config')
-  const legacyPaths = [join(legacyRoot, 'Gather', 'gather-store'), join(legacyRoot, 'gather', 'gather-store')]
-  if (!environment.GATHER_DB_PATH && !existsSync(databasePath) && legacyPaths.some(existsSync)) {
-    throw new Error('An existing Gather store was found. Set GATHER_DB_PATH to its absolute directory or relocate the complete store to /data/gather-store while Gather is stopped.')
+  if (existsSync(databasePath) && !statSync(databasePath).isFile()) {
+    throw new Error('GATHER_DB_PATH must point to a single database file')
   }
   const publicOrigin = environment.GATHER_PUBLIC_ORIGIN ? new URL(environment.GATHER_PUBLIC_ORIGIN) : undefined
   if (publicOrigin && (!['http:', 'https:'].includes(publicOrigin.protocol) ||
