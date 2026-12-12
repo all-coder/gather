@@ -251,7 +251,8 @@ The tools array contains the documented tool contracts, at most 12 calls. For ac
       if (decoded) {
         for (const rejection of decoded.rejected) {
           log('warn', 'assistant.response', 'component_rejected', rejection)
-          if (rejection.required) failure += `${rejection.diagnostic} `
+          const rejectedInput = rejection.input as { tool?: string } | null
+          if (rejection.required || !information && rejectedInput?.tool === 'request_input') failure += `${rejection.diagnostic} `
         }
         for (const input of decoded.deferred) log('info', 'assistant.response', 'decision_deferred', { input, reason: 'Only the immediate decision is presented; later decisions are regenerated from retained selections.' })
         let contentFailure = decoded.contentFailure
@@ -273,7 +274,7 @@ The tools array contains the documented tool contracts, at most 12 calls. For ac
             if (['query_graph', 'check_conflicts', 'find_availability'].includes(tool.tool)) reviewRetrievedData = true
           } catch (error) {
             const diagnostic = error instanceof Error ? error.message : 'Tool validation failed'
-            if (['propose_changes', 'query_graph', 'find_availability', 'check_conflicts'].includes(input.tool)) failure += `${diagnostic} `
+            if (['propose_changes', 'query_graph', 'find_availability', 'check_conflicts'].includes(input.tool) || !information && input.tool === 'request_input') failure += `${diagnostic} `
             log('warn', 'assistant.tools', 'rejected', { error, input })
             toolEvidence.push({ failedTool: input, diagnostic })
             const rejected = agentToolSchema.safeParse(input)
